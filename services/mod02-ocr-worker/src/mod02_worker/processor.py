@@ -155,25 +155,35 @@ class BatchJobProcessor:
                 )
 
                 # Mandatory veraPDF CLI profile 2b validation + 1x ICC sRGB fallback
-                val_res = self.pdfa_validator.validate(local_pdf)
-                if not val_res.is_valid:
+                pdfa_valid = True
+                verapdf_warnings: list[str] = []
+                if not self.pdfa_validator.is_available() and not self.settings.verapdf_required:
                     logger.warning(
-                        "veraPDF primary validation failed for %s (%s); retrying 1x non-MRC ICC sRGB fallback",
+                        "veraPDF CLI unavailable and VERAPDF_REQUIRED=false (dev mode); skipping validation for %s",
                         document_id,
-                        val_res.summary,
                     )
-                    build_res = self.pdfa_builder.build_fallback_icc_pdfa(
-                        image_paths=seg_images,
-                        ocr_pages=seg_ocr_pages,
-                        paper_sizes=seg_paper_sizes,
-                        output_pdf_path=local_pdf,
-                        target_max_kb=job.target_max_kb,
-                    )
+                    pdfa_valid = False
+                    verapdf_warnings.append(WarningCodes.VERAPDF_SKIPPED_DEV_WARN)
+                else:
                     val_res = self.pdfa_validator.validate(local_pdf)
                     if not val_res.is_valid:
-                        raise VeraPdfValidationError(
-                            f"veraPDF profile 2b failed after fallback for {document_id}: {val_res.summary}"
+                        logger.warning(
+                            "veraPDF primary validation failed for %s (%s); retrying 1x non-MRC ICC sRGB fallback",
+                            document_id,
+                            val_res.summary,
                         )
+                        build_res = self.pdfa_builder.build_fallback_icc_pdfa(
+                            image_paths=seg_images,
+                            ocr_pages=seg_ocr_pages,
+                            paper_sizes=seg_paper_sizes,
+                            output_pdf_path=local_pdf,
+                            target_max_kb=job.target_max_kb,
+                        )
+                        val_res = self.pdfa_validator.validate(local_pdf)
+                        if not val_res.is_valid:
+                            raise VeraPdfValidationError(
+                                f"veraPDF profile 2b failed after fallback for {document_id}: {val_res.summary}"
+                            )
 
                 # Assemble detailed OCR JSON artifact
                 full_text_utf8 = "\n\n".join(
@@ -216,7 +226,7 @@ class BatchJobProcessor:
                 )
                 uploaded_clean_keys.append(ocr_json_key)
 
-                doc_warnings = list(build_res.warnings)
+                doc_warnings = list(build_res.warnings) + verapdf_warnings
                 if seg.low_confidence_flag:
                     doc_warnings.append(WarningCodes.LOW_SPLIT_CONFIDENCE_WARN)
 
@@ -229,7 +239,7 @@ class BatchJobProcessor:
                         pdfa_sha256=pdf_sha256,
                         ocr_json_key=ocr_json_key,
                         ocr_json_sha256=ocr_json_sha256,
-                        pdfa_valid=True,
+                        pdfa_valid=pdfa_valid,
                         avg_page_size_kb=build_res.avg_page_size_kb,
                         split_confidence=seg.split_confidence,
                         low_confidence_flag=seg.low_confidence_flag,
