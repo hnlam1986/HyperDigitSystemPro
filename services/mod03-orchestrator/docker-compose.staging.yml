@@ -1,0 +1,25 @@
+# Staging Deployment for MOD-03 Workflow & Queue Orchestrator on ubuntusrv (10.10.10.7)
+# Directory on server: /opt/docker/mod03-orchestrator/
+# Credentials file:    /opt/docker/mod03-orchestrator/.env (chmod 600)
+
+services:
+  mod03-orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hyperbpo/mod03-orchestrator:${IMAGE_TAG:-1.0.0}
+    container_name: hyperdigit-mod03-orchestrator
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "5030:5030"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - mod03_staging_net
+
+networks:
+  mod03_staging_net:
+    driver: bridge
+

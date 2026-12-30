@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Mod03.Orchestrator/Mod03.Orchestrator.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mod03.Orchestrator.Tests/Mod03.Orchestrator.Tests.csproj" />
+  </Folder>
+</Solution>
