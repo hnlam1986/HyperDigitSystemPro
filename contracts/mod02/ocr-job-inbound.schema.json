@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hyperbpo.local/schemas/mod02/ocr-job-inbound.schema.json",
+  "title": "MOD-02 Inbound OCR Batch Job",
+  "type": "object",
+  "required": ["job_id", "batch_id", "phong_code", "hoso_code", "manifest_key", "idempotency_key"],
+  "properties": {
+    "job_id": { "type": "string", "minLength": 1 },
+    "batch_id": { "type": "string", "minLength": 1 },
+    "phong_code": { "type": "string", "minLength": 1 },
+    "hoso_code": { "type": "string", "minLength": 1 },
+    "manifest_key": { "type": "string", "minLength": 1 },
+    "idempotency_key": { "type": "string", "minLength": 1 },
+    "languages": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["vi", "en", "fr", "ru"] },
+      "minItems": 1,
+      "default": ["vi", "en"]
+    },
+    "dpi_mode": {
+      "type": "string",
+      "enum": ["ADMIN_200", "ADMIN_300", "MAP_300"],
+      "default": "ADMIN_300"
+    },
+    "target_max_kb": { "type": "integer", "minimum": 50, "default": 200 },
+    "node_affinity": { "type": ["string", "null"], "default": null },
+    "priority": { "type": "integer", "minimum": 0, "maximum": 10, "default": 5 },
+    "callback_url": { "type": ["string", "null"], "default": null },
+    "correlation_id": { "type": ["string", "null"], "default": null }
+  },
+  "additionalProperties": false
+}
+

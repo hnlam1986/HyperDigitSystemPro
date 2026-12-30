@@ -1,0 +1,31 @@
+# Production Air-Gapped OCR Worker Node Deployment (SRS v3.3 Section 6)
+# Usage on ocr-node-01 / ocr-node-02 (Ubuntu Server LTS):
+#   sha256sum -c mod02-ocr-worker-1.0.0.tar.sha256
+#   docker load -i mod02-ocr-worker-1.0.0.tar
+#   cp .env.example .env && chmod 600 .env
+#   docker compose -f docker-compose.worker.yml up -d
+
+services:
+  mod02-ocr-worker:
+    image: hyperbpo/mod02-ocr-worker:1.0.0
+    pull_policy: never
+    container_name: ${NODE_ID:-ocr-node-01}
+    restart: unless-stopped
+    env_file:
+      - .env
+    cpuset: "${CPU_CORES_AFFINITY:-0-15}"
+    mem_limit: "${MEM_LIMIT:-48g}"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/tmp/ocr-nvme:/var/tmp/ocr-nvme
+      - /opt/mod02/models:/opt/mod02/models:ro
+    networks:
+      - ocr_lan_isolated
+
+networks:
+  ocr_lan_isolated:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+

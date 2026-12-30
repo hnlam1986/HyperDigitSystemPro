@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hyperbpo.local/schemas/mod02/ocr-job-result.schema.json",
+  "title": "MOD-02 Outbound Lightweight Job Result Event",
+  "type": "object",
+  "required": ["job_id", "batch_id", "phong_code", "hoso_code", "node_id", "status", "documents", "metrics", "completed_at"],
+  "properties": {
+    "job_id": { "type": "string" },
+    "batch_id": { "type": "string" },
+    "phong_code": { "type": "string" },
+    "hoso_code": { "type": "string" },
+    "node_id": { "type": "string" },
+    "status": { "type": "string", "enum": ["COMPLETED", "CANCELLED", "FAILED"] },
+    "error_code": { "type": ["string", "null"], "default": null },
+    "error_message": { "type": ["string", "null"], "default": null },
+    "completed_at": { "type": "string", "format": "date-time" },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "document_id",
+          "doc_seq",
+          "page_range",
+          "pdfa_object_key",
+          "pdfa_sha256",
+          "ocr_json_key",
+          "ocr_json_sha256",
+          "pdfa_valid",
+          "avg_page_size_kb",
+          "split_confidence",
+          "low_confidence_flag",
+          "warnings",
+          "suggested_fields"
+        ],
+        "properties": {
+          "document_id": { "type": "string" },
+          "doc_seq": { "type": "string", "pattern": "^[0-9]{7}$" },
+          "page_range": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "pdfa_object_key": { "type": "string" },
+          "pdfa_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "ocr_json_key": { "type": "string" },
+          "ocr_json_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "pdfa_valid": { "type": "boolean" },
+          "avg_page_size_kb": { "type": "number", "minimum": 0 },
+          "split_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "low_confidence_flag": { "type": "boolean" },
+          "warnings": { "type": "array", "items": { "type": "string" } },
+          "suggested_fields": {
+            "type": "object",
+            "required": ["so_ky_hieu", "co_quan_ban_hanh", "ngay_ban_hanh", "trich_yeu", "loai_van_ban"],
+            "properties": {
+              "so_ky_hieu": { "type": ["string", "null"] },
+              "co_quan_ban_hanh": { "type": ["string", "null"] },
+              "ngay_ban_hanh": { "type": ["string", "null"] },
+              "trich_yeu": { "type": ["string", "null"] },
+              "loai_van_ban": { "type": ["string", "null"] }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "required": ["total_pages", "processed_pages", "elapsed_ms", "pages_per_min"],
+      "properties": {
+        "total_pages": { "type": "integer", "minimum": 0 },
+        "processed_pages": { "type": "integer", "minimum": 0 },
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "pages_per_min": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}
+

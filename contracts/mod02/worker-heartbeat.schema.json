@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hyperbpo.local/schemas/mod02/worker-heartbeat.schema.json",
+  "title": "MOD-02 Worker Node Heartbeat & Capabilities (Redis TTL 30s)",
+  "type": "object",
+  "required": ["node_id", "status", "timestamp", "capabilities", "active_config", "runtime_metrics"],
+  "properties": {
+    "node_id": { "type": "string", "minLength": 1 },
+    "hostname": { "type": "string" },
+    "status": { "type": "string", "enum": ["ONLINE", "DRAIN", "PAUSED_SCHEDULE", "OFFLINE"] },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "max_cpu_cores",
+        "cpu_allowed_list",
+        "ram_total_gb",
+        "ram_safe_limit_gb",
+        "nvme_free_gb",
+        "recommended_max_processes",
+        "cgroup_v2_detected"
+      ],
+      "properties": {
+        "max_cpu_cores": { "type": "integer", "minimum": 1 },
+        "cpu_allowed_list": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "ram_total_gb": { "type": "number", "minimum": 0 },
+        "ram_safe_limit_gb": { "type": "number", "minimum": 0 },
+        "nvme_free_gb": { "type": "number", "minimum": 0 },
+        "recommended_max_processes": { "type": "integer", "minimum": 1 },
+        "cgroup_v2_detected": { "type": "boolean" }
+      }
+    },
+    "active_config": {
+      "$ref": "./worker-config.schema.json"
+    },
+    "runtime_metrics": {
+      "type": "object",
+      "required": ["active_jobs", "pages_per_min", "cpu_percent", "ram_used_gb"],
+      "properties": {
+        "active_jobs": { "type": "integer", "minimum": 0 },
+        "pages_per_min": { "type": "number", "minimum": 0 },
+        "cpu_percent": { "type": "number", "minimum": 0 },
+        "ram_used_gb": { "type": "number", "minimum": 0 },
+        "verapdf_available": { "type": "boolean" },
+        "onnx_models_loaded": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
+

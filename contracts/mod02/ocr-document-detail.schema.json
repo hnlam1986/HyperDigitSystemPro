@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hyperbpo.local/schemas/mod02/ocr-document-detail.schema.json",
+  "title": "MOD-02 Detailed Document OCR Artifact (RustFS S3 pdfa-clean/*.ocr.json)",
+  "type": "object",
+  "required": [
+    "job_id",
+    "document_id",
+    "doc_seq",
+    "page_range",
+    "languages_detected",
+    "full_text_utf8",
+    "suggested_fields",
+    "field_boxes",
+    "pages"
+  ],
+  "properties": {
+    "job_id": { "type": "string" },
+    "document_id": { "type": "string" },
+    "doc_seq": { "type": "string", "pattern": "^[0-9]{7}$" },
+    "page_range": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "split_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "low_confidence_flag": { "type": "boolean" },
+    "languages_detected": { "type": "array", "items": { "type": "string" } },
+    "full_text_utf8": { "type": "string" },
+    "suggested_fields": {
+      "type": "object",
+      "required": ["so_ky_hieu", "co_quan_ban_hanh", "ngay_ban_hanh", "trich_yeu", "loai_van_ban"],
+      "properties": {
+        "so_ky_hieu": { "type": ["string", "null"] },
+        "co_quan_ban_hanh": { "type": ["string", "null"] },
+        "ngay_ban_hanh": { "type": ["string", "null"] },
+        "trich_yeu": { "type": ["string", "null"] },
+        "loai_van_ban": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "field_boxes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field_key", "page", "bbox_norm", "text", "confidence"],
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "enum": ["so_ky_hieu", "co_quan_ban_hanh", "ngay_ban_hanh", "trich_yeu", "loai_van_ban"]
+          },
+          "page": { "type": "integer", "minimum": 1 },
+          "bbox_norm": {
+            "type": "array",
+            "items": { "type": "number", "minimum": 0, "maximum": 1 },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "text": { "type": "string" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["page_no", "doc_page_index", "width_px", "height_px", "dpi", "lines"],
+        "properties": {
+          "page_no": { "type": "integer", "minimum": 1 },
+          "doc_page_index": { "type": "integer", "minimum": 1 },
+          "width_px": { "type": "integer", "minimum": 1 },
+          "height_px": { "type": "integer", "minimum": 1 },
+          "dpi": { "type": "integer", "minimum": 72 },
+          "language": { "type": "string" },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["text", "bbox_norm", "confidence"],
+              "properties": {
+                "text": { "type": "string" },
+                "bbox_norm": {
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "language": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+

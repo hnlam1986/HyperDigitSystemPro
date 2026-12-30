@@ -1,0 +1,128 @@
+# Development & End-to-End Integration Stack (RustFS S3 + RabbitMQ 4 + Redis 7 + MOD-02 Worker)
+# Aligned with SRS v3.3 / SAD v1.0 & Staging ubuntusrv (10.10.10.7)
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: hyperdigit-rustfs-dev
+    user: "10001:10001"
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin123}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "9002:9000"   # S3 API (9002 avoids colliding with Portainer HTTP 9000)
+      - "9001:9001"   # Web Console: http://localhost:9001/rustfs/console/
+    volumes:
+      - rustfs_dev_data:/data
+      - rustfs_dev_logs:/logs
+    command: ["/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hyperdigit_dev_net
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: hyperdigit-rabbitmq-dev
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-admin123}
+      RABBITMQ_DEFAULT_VHOST: /hyperbpo
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_dev_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - hyperdigit_dev_net
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: hyperdigit-redis-dev
+    command:
+      [
+        "redis-server",
+        "--appendonly", "yes",
+        "--appendfsync", "everysec",
+        "--maxmemory", "2gb",
+        "--maxmemory-policy", "noeviction",
+        "--requirepass", "${REDIS_PASSWORD:-redisdev123}"
+      ]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_dev_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:-redisdev123} redis-cli ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hyperdigit_dev_net
+
+  mod02-ocr-worker:
+    build:
+      context: ./services/mod02-ocr-worker
+      dockerfile: Dockerfile
+    image: hyperbpo/mod02-ocr-worker:1.0.0
+    container_name: hyperdigit-mod02-dev
+    depends_on:
+      rustfs:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ID: ocr-node-dev-01
+      TZ: Asia/Ho_Chi_Minh
+      OCR_PROCESSES: 2
+      CPU_CORES_AFFINITY: 0-1
+      QUEUE_PREFETCH: 4
+      SCHEDULE_WINDOW: 00:00-23:59
+      ACCEPT_NEW_JOBS: "true"
+      S3_ENDPOINT_URL: http://rustfs:9000
+      S3_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      S3_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin123}
+      S3_REGION: us-east-1
+      S3_VERIFY_SSL: "false"
+      S3_BUCKET_RAW: raw-scan
+      S3_BUCKET_CLEAN: pdfa-clean
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-admin123}
+      RABBITMQ_VHOST: /hyperbpo
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redisdev123}
+    volumes:
+      - mod02_nvme_dev:/var/tmp/ocr-nvme
+      - ./services/mod02-ocr-worker/models:/opt/mod02/models:ro
+    networks:
+      - hyperdigit_dev_net
+
+volumes:
+  rustfs_dev_data:
+  rustfs_dev_logs:
+  rabbitmq_dev_data:
+  redis_dev_data:
+  mod02_nvme_dev:
+
+networks:
+  hyperdigit_dev_net:
+    driver: bridge
