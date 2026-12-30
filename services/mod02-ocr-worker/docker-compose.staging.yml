@@ -1,0 +1,28 @@
+# Staging Deployment for MOD-02 OCR Worker on ubuntusrv (10.10.10.7)
+# Directory on server: /opt/docker/mod02-ocr-worker/
+# Credentials file:    /opt/docker/mod02-ocr-worker/.env (chmod 600)
+
+services:
+  mod02-ocr-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hyperbpo/mod02-ocr-worker:${IMAGE_TAG:-1.0.0}
+    container_name: ${NODE_ID:-ocr-node-staging-01}
+    restart: unless-stopped
+    env_file:
+      - .env
+    cpuset: "${CPU_CORES_AFFINITY:-0-7}"
+    mem_limit: "${MEM_LIMIT:-24g}"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/tmp/ocr-nvme:/var/tmp/ocr-nvme
+      - /opt/mod02/models:/opt/mod02/models:ro
+    networks:
+      - mod02_staging_net
+
+networks:
+  mod02_staging_net:
+    driver: bridge
+

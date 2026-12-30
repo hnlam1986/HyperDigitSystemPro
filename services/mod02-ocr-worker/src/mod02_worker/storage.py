@@ -104,7 +104,7 @@ class RustFsS3StorageClient:
             response = self._client.get_object(Bucket=bucket, Key=object_key)
             body = response["Body"]
             raw = body.read()
-            return json.loads(raw.decode("utf-8"))
+            return json.loads(raw.decode("utf-8-sig"))
         except (ClientError, BotoCoreError, OSError, json.JSONDecodeError) as exc:
             raise StorageIOError(f"Failed reading JSON {bucket}/{object_key}: {exc}") from exc
         finally:

@@ -53,16 +53,16 @@ class LanguageRouter:
         """Determine ordered ONNX recognizer keys needed for a job's language list."""
         families: list[str] = []
         if "vi" in languages:
-            families.append("vietocr")
+            families.append("viesvtr_v7")
         if any(lang in languages for lang in ("en", "fr")):
             families.append("ppocr_latin")
         if "ru" in languages:
             families.append("ppocr_cyrillic")
-        return families or ["vietocr"]
+        return families or ["viesvtr_v7"]
 
 
 class TextDetectorPlugin(Protocol):
-    """Interface for text-line detection plugins (e.g. PP-OCRv4/v5 det ONNX)."""
+    """Interface for text-line detection plugins (e.g. PP-OCRv6 Medium Det ONNX)."""
 
     name: str
 
@@ -70,7 +70,7 @@ class TextDetectorPlugin(Protocol):
 
 
 class TextRecognizerPlugin(Protocol):
-    """Interface for text-line recognition plugins (VietOCR / PP-OCR ONNX)."""
+    """Interface for text-line recognition plugins (VieSVTR v7 / PP-OCR ONNX)."""
 
     name: str
 
@@ -82,9 +82,9 @@ class TextRecognizerPlugin(Protocol):
 
 
 class OnnxPaddleTextDetector:
-    """PP-OCRv4/v5 ONNX text detector with classical OpenCV morphological line fallback."""
+    """PP-OCRv6 Medium Det ONNX text detector with classical OpenCV morphological line fallback."""
 
-    name = "ppocr_det_onnx"
+    name = "ppocrv6_medium_det_onnx"
 
     def __init__(self, model_path: Path | None = None) -> None:
         self.model_path = model_path
@@ -171,7 +171,7 @@ class OnnxPaddleTextDetector:
 
 
 class OnnxMultiScriptRecognizer:
-    """Offline ONNX recognizer routing VietOCR (vi), PP-OCR Latin (en/fr), PP-OCR Cyrillic (ru)."""
+    """Offline ONNX recognizer routing VieSVTR v7 (vi), PP-OCR Latin (en/fr), PP-OCR Cyrillic (ru)."""
 
     name = "onnx_multiscript_rec"
 
@@ -183,7 +183,7 @@ class OnnxMultiScriptRecognizer:
 
     def _load_available_models(self) -> None:
         candidates = {
-            "vietocr": ("vietocr_rec.onnx", "vietocr_dict.txt"),
+            "viesvtr_v7": ("viesvtr_v7_rec.onnx", "viesvtr_v7_dict.txt"),
             "ppocr_latin": ("ppocr_latin_rec.onnx", "ppocr_latin_dict.txt"),
             "ppocr_cyrillic": ("ppocr_cyrillic_rec.onnx", "ppocr_cyrillic_dict.txt"),
         }
@@ -218,7 +218,7 @@ class OnnxMultiScriptRecognizer:
         family = (
             "ppocr_cyrillic"
             if preferred_lang == "ru"
-            else "vietocr"
+            else "viesvtr_v7"
             if preferred_lang == "vi"
             else "ppocr_latin"
         )
@@ -226,24 +226,40 @@ class OnnxMultiScriptRecognizer:
         if session is None:
             # No ONNX weights mounted in dev/CI sandbox — return empty text cleanly
             return "", 0.0
-        return self._run_ctc_session(session, self._charsets.get(family, []), crop_rgb)
+        return self._run_ctc_session(
+            session,
+            self._charsets.get(family, []),
+            crop_rgb,
+            target_h=64 if family == "viesvtr_v7" else 48,
+            max_w=1600 if family == "viesvtr_v7" else 640,
+            w_stride=4 if family == "viesvtr_v7" else 1,
+        )
 
     @staticmethod
     def _run_ctc_session(
         session: object,
         charset: list[str],
         crop_rgb: np.ndarray,
+        target_h: int = 48,
+        max_w: int = 640,
+        w_stride: int = 1,
     ) -> tuple[str, float]:
         h, w = crop_rgb.shape[:2]
-        target_h = 48
-        target_w = max(32, min(640, int(w * (target_h / max(1, h)))))
-        resized = cv2.resize(crop_rgb, (target_w, target_h)).astype(np.float32) / 255.0
+        raw_w = int(np.ceil(target_h * (w / float(max(1, h)))))
+        if w_stride > 1:
+            raw_w = int(np.ceil(raw_w / float(w_stride)) * w_stride)
+        target_w = max(32, min(max_w, raw_w))
+        interp = cv2.INTER_AREA if h > target_h else cv2.INTER_LINEAR
+        resized = cv2.resize(crop_rgb, (target_w, target_h), interpolation=interp).astype(np.float32) / 255.0
         norm = ((resized - 0.5) / 0.5).transpose(2, 0, 1)[None, ...]
         inp_name = session.get_inputs()[0].name  # type: ignore[attr-defined]
         logits = session.run(None, {inp_name: norm})[0][0]  # type: ignore[attr-defined]
 
-        indices = np.argmax(logits, axis=-1)
-        probs = np.max(logits, axis=-1)
+        shifted = logits - np.max(logits, axis=-1, keepdims=True)
+        exp = np.exp(shifted)
+        probs_mat = exp / np.sum(exp, axis=-1, keepdims=True)
+        indices = np.argmax(probs_mat, axis=-1)
+        probs = np.max(probs_mat, axis=-1)
         chars: list[str] = []
         confs: list[float] = []
         prev = -1
@@ -268,7 +284,10 @@ class MultilingualOcrPipeline:
         router: LanguageRouter | None = None,
     ) -> None:
         self.models_dir = models_dir
-        self.detector = detector or OnnxPaddleTextDetector(models_dir / "ppocr_det.onnx")
+        default_det_path = models_dir / "ppocrv6_medium_det.onnx"
+        if not default_det_path.exists() and (models_dir / "ppocr_det.onnx").exists():
+            default_det_path = models_dir / "ppocr_det.onnx"
+        self.detector = detector or OnnxPaddleTextDetector(default_det_path)
         self.recognizer = recognizer or OnnxMultiScriptRecognizer(models_dir)
         self.router = router or LanguageRouter()
 

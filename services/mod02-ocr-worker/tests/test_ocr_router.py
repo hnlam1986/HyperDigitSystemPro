@@ -19,7 +19,7 @@ def test_language_router_detects_vi_en_fr_ru() -> None:
     assert router.route_text("Документ архивного хранения № 45", langs) == "ru"
     assert router.route_text("République française — Arrêté préfectoral", langs) == "fr"
     assert router.route_text("Decision on the archive digitization report", langs) == "en"
-    assert router.select_recognizer_family(langs) == ["vietocr", "ppocr_latin", "ppocr_cyrillic"]
+    assert router.select_recognizer_family(langs) == ["viesvtr_v7", "ppocr_latin", "ppocr_cyrillic"]
 
 
 def test_multilingual_ocr_pipeline_normalizes_bboxes(tmp_path: Path) -> None:

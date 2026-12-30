@@ -1,0 +1,2 @@
+cd D:\HyperBPO\HyperDigitSystemPro\services\mod02-ocr-worker\scripts
+powershell -ExecutionPolicy Bypass -File .\deploy-staging.ps1 -SshUser lamhn -SyncModels

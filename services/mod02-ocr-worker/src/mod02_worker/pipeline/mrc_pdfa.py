@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,10 +13,14 @@ import cv2
 import numpy as np
 import pikepdf
 from PIL import Image, ImageCms
+from reportlab import rl_config
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+
+# Disable ASCII85 encoding on JPEG streams so ReportLab writes raw binary /DCTDecode (~25% smaller & higher PSNR)
+rl_config.useA85 = 0
 
 from ..errors import WarningCodes
 from ..models import OcrPageDetail, PaperSize
@@ -34,6 +39,7 @@ _PAPER_AREA_FACTOR: dict[str, float] = {
 # Adaptive MRC compression ladder (step down background quality & scale before touching foreground text)
 _MRC_TIERS: list[tuple[int, float, int]] = [
     # (bg_jpeg_quality, bg_downscale_factor, fg_jpeg_quality)
+    (82, 0.65, 90),
     (68, 0.50, 82),
     (52, 0.42, 74),
     (38, 0.35, 64),
@@ -164,6 +170,40 @@ def _separate_mrc_3layer_composite(
     return out_buf.getvalue()
 
 
+def _encode_lossless_png_with_flate_size(image_rgb: np.ndarray) -> tuple[bytes, int]:
+    """
+    Encode RGB 24-bit image as lossless PNG for ReportLab (/FlateDecode embedding)
+    and return (png_bytes, estimated_pdf_flate_stream_bytes).
+    """
+    flate_est = len(zlib.compress(image_rgb.tobytes(), level=6))
+    buf = io.BytesIO()
+    Image.fromarray(image_rgb, mode="RGB").save(buf, format="PNG", compress_level=6)
+    return buf.getvalue(), flate_est
+
+
+def _select_optimal_page_stream(
+    image_rgb: np.ndarray,
+    bg_quality: int,
+    bg_scale: float,
+    fg_quality: int,
+    lossless_png: bytes,
+    flate_size_bytes: int,
+    page_target_kb: float,
+) -> bytes:
+    """
+    Choose lossless Flate (/FlateDecode) over lossy JPEG (/DCTDecode) whenever:
+      - lossless Flate is smaller than or equal to the MRC JPEG stream, OR
+      - lossless Flate already fits comfortably within 85% of the page size budget
+        (preserves 100% crisp text with infinite PSNR on clean text pages).
+    """
+    if flate_size_bytes <= int(page_target_kb * 1024 * 0.85):
+        return lossless_png
+    jpeg_bytes = _separate_mrc_3layer_composite(image_rgb, bg_quality, bg_scale, fg_quality)
+    if flate_size_bytes <= len(jpeg_bytes):
+        return lossless_png
+    return jpeg_bytes
+
+
 def _render_pdf_with_hidden_text(
     page_jpegs: list[tuple[bytes, int, int, int]],
     ocr_pages: list[OcrPageDetail],
@@ -178,6 +218,7 @@ def _render_pdf_with_hidden_text(
         if font_name not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(font_name, str(ttf_path)))
 
+    rl_config.useA85 = 0
     c = canvas.Canvas(str(out_pdf_path), pdfVersion=(1, 7))
     c.setAuthor("HYPERBPO MOD-02 OCR & MRC Engine")
     c.setTitle(out_pdf_path.stem)
@@ -283,7 +324,7 @@ class AdaptiveMrcPdfaBuilder:
         if not image_paths:
             raise ValueError("image_paths must not be empty")
 
-        loaded_pages: list[tuple[np.ndarray, int, int, int, float]] = []
+        loaded_pages: list[tuple[np.ndarray, int, int, int, float, bytes, int]] = []
         for idx, img_path in enumerate(image_paths):
             with Image.open(img_path) as im:
                 rgb = np.asarray(im.convert("RGB"))
@@ -291,7 +332,8 @@ class AdaptiveMrcPdfaBuilder:
             dpi = ocr_pages[idx].dpi if idx < len(ocr_pages) else 300
             p_size: PaperSize = paper_sizes[idx] if idx < len(paper_sizes) else "A4"
             eff_kb = compute_effective_target_kb(target_max_kb, p_size, w_px, h_px, dpi)
-            loaded_pages.append((rgb, w_px, h_px, dpi, eff_kb))
+            lossless_png, flate_bytes = _encode_lossless_png_with_flate_size(rgb)
+            loaded_pages.append((rgb, w_px, h_px, dpi, eff_kb, lossless_png, flate_bytes))
 
         avg_target_kb = round(sum(item[4] for item in loaded_pages) / len(loaded_pages), 2)
         output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
@@ -301,8 +343,15 @@ class AdaptiveMrcPdfaBuilder:
         best_total_kb = 0.0
         for bg_q, bg_scale, fg_q in _MRC_TIERS:
             page_jpegs = [
-                (_separate_mrc_3layer_composite(rgb, bg_q, bg_scale, fg_q), w_px, h_px, dpi)
-                for rgb, w_px, h_px, dpi, _ in loaded_pages
+                (
+                    _select_optimal_page_stream(
+                        rgb, bg_q, bg_scale, fg_q, lossless_png, flate_bytes, eff_kb
+                    ),
+                    w_px,
+                    h_px,
+                    dpi,
+                )
+                for rgb, w_px, h_px, dpi, eff_kb, lossless_png, flate_bytes in loaded_pages
             ]
             _render_pdf_with_hidden_text(
                 page_jpegs,
