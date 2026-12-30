@@ -7,38 +7,42 @@ using Npgsql;
 
 namespace Mod03.Orchestrator.Data;
 
-public sealed record OcrJobRecord(
-    string JobId,
-    string BatchId,
-    string PhongCode,
-    string HosoCode,
-    string ManifestKey,
-    string IdempotencyKey,
-    string PriorityTier,
-    int Priority,
-    string Status,
-    string? NodeId,
-    string? ErrorCode,
-    string? ErrorMessage,
-    int TotalPages,
-    int ProcessedPages,
-    long ElapsedMs,
-    double PagesPerMin,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt,
-    DateTimeOffset? CompletedAt);
+public sealed class OcrJobRecord
+{
+    public string JobId { get; set; } = string.Empty;
+    public string BatchId { get; set; } = string.Empty;
+    public string PhongCode { get; set; } = string.Empty;
+    public string HosoCode { get; set; } = string.Empty;
+    public string ManifestKey { get; set; } = string.Empty;
+    public string IdempotencyKey { get; set; } = string.Empty;
+    public string PriorityTier { get; set; } = "normal";
+    public int Priority { get; set; }
+    public string Status { get; set; } = "QUEUED";
+    public string? NodeId { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? ErrorMessage { get; set; }
+    public int TotalPages { get; set; }
+    public int ProcessedPages { get; set; }
+    public long ElapsedMs { get; set; }
+    public double PagesPerMin { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+}
 
-public sealed record PipelineStageSummaryRecord(
-    long QueuedJobs,
-    long ProcessingJobs,
-    long CompletedJobs,
-    long CancelRequestedJobs,
-    long CancelledJobs,
-    long FailedJobs,
-    long TotalPages,
-    long ProcessedPages,
-    long TotalDocuments,
-    long LowConfidenceDocuments);
+public sealed class PipelineStageSummaryRecord
+{
+    public long QueuedJobs { get; set; }
+    public long ProcessingJobs { get; set; }
+    public long CompletedJobs { get; set; }
+    public long CancelRequestedJobs { get; set; }
+    public long CancelledJobs { get; set; }
+    public long FailedJobs { get; set; }
+    public long TotalPages { get; set; }
+    public long ProcessedPages { get; set; }
+    public long TotalDocuments { get; set; }
+    public long LowConfidenceDocuments { get; set; }
+}
 
 public sealed class OrchestratorRepository(IOptions<OrchestratorOptions> options)
 {

@@ -235,20 +235,28 @@ def _render_pdf_with_hidden_text(
 
         # Layer B: Hidden searchable UTF-8 OCR text (render mode 3 = invisible)
         for line in ocr_page.lines:
-            if not line.text.strip():
+            text_clean = line.text.strip()
+            if not text_clean:
                 continue
             x1, y1, x2, y2 = line.bbox_norm
+            box_w_pt = max(2.0, (x2 - x1) * page_w_pt)
             box_h_pt = max(4.0, (y2 - y1) * page_h_pt)
-            font_size = max(4.0, min(48.0, box_h_pt * 0.85))
+            font_size = max(4.0, min(48.0, box_h_pt * 0.74))
             x_pt = x1 * page_w_pt
             # Convert top-left origin bbox_norm to bottom-left PDF coordinate system
-            y_pt = max(0.0, page_h_pt - (y2 * page_h_pt) + box_h_pt * 0.15)
+            y_pt = max(0.0, page_h_pt - (y2 * page_h_pt) + box_h_pt * 0.20)
+
+            measured_w = pdfmetrics.stringWidth(text_clean, font_name, font_size)
+            horiz_scale = 100.0
+            if measured_w > 0.5:
+                horiz_scale = max(35.0, min(250.0, (box_w_pt / measured_w) * 100.0))
 
             tx = c.beginText()
             tx.setTextOrigin(x_pt, y_pt)
             tx.setFont(font_name, font_size)
+            tx.setHorizScale(horiz_scale)
             tx.setTextRenderMode(3)  # Invisible text for searchable PDF/A
-            tx.textOut(line.text)
+            tx.textOut(text_clean)
             c.drawText(tx)
 
         c.showPage()
