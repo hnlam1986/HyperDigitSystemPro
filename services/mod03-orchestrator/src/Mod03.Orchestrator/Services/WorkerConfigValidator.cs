@@ -67,7 +67,7 @@ public static partial class WorkerConfigValidator
     public static WorkerConfigValidationResult Validate(
         WorkerConfigDto config,
         WorkerCapabilitiesDto? capabilities,
-        double estimatedRamPerProcessGb = 4.0)
+        double estimatedRamPerProcessGb = 3.0)
     {
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -129,6 +129,55 @@ public static partial class WorkerConfigValidator
                 warnings.Add(
                     $"max_processes ({config.MaxProcesses}) vượt mức khuyến nghị recommended_max_processes ({capabilities.RecommendedMaxProcesses}).");
             }
+
+            if (capabilities.GpuAvailable)
+            {
+                int gpuSafeMax = capabilities.GpuRecommendedMaxConcurrent > 0
+                    ? capabilities.GpuRecommendedMaxConcurrent
+                    : 2;
+                if (config.GpuMaxConcurrent < 0 || config.GpuMaxConcurrent > gpuSafeMax)
+                {
+                    errors.Add(
+                        $"gpu_max_concurrent ({config.GpuMaxConcurrent}) vượt mức an toàn khuyến nghị ({gpuSafeMax} cho {capabilities.GpuVramTotalMb} MB VRAM).");
+                }
+            }
+            else if (config.GpuMaxConcurrent < 0 || config.GpuMaxConcurrent > 4)
+            {
+                errors.Add("gpu_max_concurrent phải nằm trong [0, 4].");
+            }
+
+            int maxHybridCpu = Math.Min(2, capabilities.MaxCpuCores);
+            if (config.HybridCpuSlots < 0 || config.HybridCpuSlots > maxHybridCpu)
+            {
+                errors.Add(
+                    $"hybrid_cpu_slots ({config.HybridCpuSlots}) vượt mức an toàn khuyến nghị [0, {maxHybridCpu}].");
+            }
+        }
+        else
+        {
+            if (config.GpuMaxConcurrent < 0 || config.GpuMaxConcurrent > 2)
+            {
+                errors.Add("gpu_max_concurrent phải nằm trong [0, 2].");
+            }
+            if (config.HybridCpuSlots < 0 || config.HybridCpuSlots > 2)
+            {
+                errors.Add("hybrid_cpu_slots phải nằm trong [0, 2].");
+            }
+        }
+
+        if (config.GpuMaxTempC < 60 || config.GpuMaxTempC > 78)
+        {
+            errors.Add("gpu_max_temp_c phải nằm trong khoảng an toàn khuyến nghị [60°C, 78°C].");
+        }
+
+        if (config.CpuOcrMaxPercent < 30 || config.CpuOcrMaxPercent > 80)
+        {
+            errors.Add("cpu_ocr_max_percent phải nằm trong khoảng an toàn khuyến nghị [30%, 80%].");
+        }
+
+        if (config.RecBatchSize < 1 || config.RecBatchSize > 16)
+        {
+            errors.Add("rec_batch_size phải nằm trong khoảng an toàn khuyến nghị [1, 16].");
         }
 
         return new WorkerConfigValidationResult(errors.Count == 0, errors, warnings);

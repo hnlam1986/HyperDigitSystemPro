@@ -85,9 +85,9 @@ class RabbitMqWorker:
             ch.queue_declare(queue=q_name, durable=True, arguments=priority_args)
             ch.queue_bind(queue=q_name, exchange=self.settings.exchange_jobs, routing_key=rk)
 
-        # Lightweight result queue bound to ops.events.topic
+        # Lightweight result & progress queue bound to ops.events.topic
         ch.queue_declare(queue=self.settings.queue_results, durable=True)
-        for rk in ("ocr.job.completed", "ocr.job.cancelled", "ocr.job.failed"):
+        for rk in ("ocr.job.completed", "ocr.job.cancelled", "ocr.job.failed", "ocr.job.progress"):
             ch.queue_bind(queue=self.settings.queue_results, exchange=self.settings.exchange_events, routing_key=rk)
 
         # Per-node control queue for hot-reload config updates
@@ -112,6 +112,20 @@ class RabbitMqWorker:
                     delivery_mode=2,
                 ),
             )
+
+    def publish_progress(self, payload: dict[str, Any]) -> None:
+        with self._pub_lock:
+            if self._channel is None or self._channel.is_closed:
+                return
+            try:
+                self._channel.basic_publish(
+                    exchange=self.settings.exchange_events,
+                    routing_key="ocr.job.progress",
+                    body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    properties=pika.BasicProperties(content_type="application/json", delivery_mode=1),
+                )
+            except Exception as exc:
+                logger.debug("Non-fatal error publishing progress event: %s", exc)
 
     def publish_result(self, result: OcrJobResult) -> None:
         rk = f"ocr.job.{result.status.lower()}"
@@ -210,7 +224,7 @@ class RabbitMqWorker:
 
         self.control.set_active_jobs(1)
         try:
-            result = self.processor.process_job(job)
+            result = self.processor.process_job(job, progress_callback=self.publish_progress)
             self.publish_result(result)
             ch.basic_ack(delivery_tag=method.delivery_tag)
         except Mod02Error as mod_err:

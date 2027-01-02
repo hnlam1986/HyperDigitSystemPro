@@ -11,6 +11,11 @@
     "hoso_code": { "type": "string" },
     "node_id": { "type": "string" },
     "status": { "type": "string", "enum": ["COMPLETED", "CANCELLED", "FAILED"] },
+    "sync_mode": {
+      "type": "string",
+      "enum": ["NEW", "APPEND", "REPLACE_DOC", "REPLACE_BATCH", "SMART_SYNC"],
+      "default": "NEW"
+    },
     "error_code": { "type": ["string", "null"], "default": null },
     "error_message": { "type": ["string", "null"], "default": null },
     "completed_at": { "type": "string", "format": "date-time" },
@@ -59,7 +64,9 @@
               "co_quan_ban_hanh": { "type": ["string", "null"] },
               "ngay_ban_hanh": { "type": ["string", "null"] },
               "trich_yeu": { "type": ["string", "null"] },
-              "loai_van_ban": { "type": ["string", "null"] }
+              "loai_van_ban": { "type": ["string", "null"] },
+              "nguoi_ky": { "type": ["string", "null"] },
+              "chuc_vu_nguoi_ky": { "type": ["string", "null"] }
             },
             "additionalProperties": false
           }

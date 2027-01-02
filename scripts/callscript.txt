@@ -1,0 +1,2 @@
+cd D:\HyperBPO\HyperDigitSystemPro
+powershell -ExecutionPolicy Bypass -File .\scripts\reset-staging-data.ps1 -SshUser lamhn

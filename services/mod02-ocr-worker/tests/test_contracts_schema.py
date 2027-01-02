@@ -50,7 +50,8 @@ def test_all_contract_schemas_validate_models() -> None:
         phong_code="P01",
         hoso_code="HS001",
         idempotency_key="idem-001",
-        pages=[ManifestPage(page_no=1, object_key="P01/BATCH-2026-001/0001.tif", sha256=sha)],
+        respect_mod01_boundaries=True,
+        pages=[ManifestPage(page_no=1, object_key="P01/BATCH-2026-001/0001.tif", sha256=sha, mod01_doc_seq=1)],
     )
     _load_validator("manifest.schema.json").validate(manifest.model_dump(mode="json"))
 
@@ -64,6 +65,51 @@ def test_all_contract_schemas_validate_models() -> None:
         languages=["vi", "en", "fr", "ru"],
     )
     _load_validator("ocr-job-inbound.schema.json").validate(inbound.model_dump(mode="json"))
+
+    inbound_replace = OcrJobInbound(
+        job_id="job-002",
+        batch_id="BATCH-2026-001",
+        phong_code="P01",
+        hoso_code="HS001",
+        manifest_key="P01/BATCH-2026-001/manifest_replace_20270102.json",
+        idempotency_key="idem-001-rdoc",
+        sync_mode="REPLACE_DOC",
+        doc_seq_offset=0,
+        replace_targets=[
+            {
+                "document_id": "HS001.0000001",
+                "doc_seq": "0000001",
+                "page_start": 1,
+                "page_end": 2,
+                "pdfa_object_key": "P01/HS001/0000001.pdf",
+                "ocr_json_key": "P01/HS001/0000001.ocr.json",
+            }
+        ],
+    )
+    _load_validator("ocr-job-inbound.schema.json").validate(inbound_replace.model_dump(mode="json"))
+
+    inbound_smart = OcrJobInbound(
+        job_id="job-003",
+        batch_id="BATCH-2026-001",
+        phong_code="P01",
+        hoso_code="HS001",
+        manifest_key="P01/BATCH-2026-001/manifest_smart_20270102.json",
+        idempotency_key="idem-001-smart",
+        sync_mode="SMART_SYNC",
+        doc_seq_offset=5,
+        replace_targets=[
+            {
+                "document_id": "HS001.0000002",
+                "doc_seq": "0000002",
+                "page_start": 3,
+                "page_end": 5,
+                "pdfa_object_key": "P01/HS001/0000002.pdf",
+                "ocr_json_key": "P01/HS001/0000002.ocr.json",
+            }
+        ],
+        append_pages=[11, 12],
+    )
+    _load_validator("ocr-job-inbound.schema.json").validate(inbound_smart.model_dump(mode="json"))
 
     fields = SuggestedFields(
         so_ky_hieu="123/QĐ-UBND",

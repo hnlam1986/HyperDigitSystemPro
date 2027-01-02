@@ -26,7 +26,35 @@
     "node_affinity": { "type": ["string", "null"], "default": null },
     "priority": { "type": "integer", "minimum": 0, "maximum": 10, "default": 5 },
     "callback_url": { "type": ["string", "null"], "default": null },
-    "correlation_id": { "type": ["string", "null"], "default": null }
+    "correlation_id": { "type": ["string", "null"], "default": null },
+    "sync_mode": {
+      "type": "string",
+      "enum": ["NEW", "APPEND", "REPLACE_DOC", "REPLACE_BATCH", "SMART_SYNC"],
+      "default": "NEW"
+    },
+    "doc_seq_offset": { "type": "integer", "minimum": 0, "default": 0 },
+    "replace_targets": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "required": ["document_id", "doc_seq", "page_start", "page_end", "pdfa_object_key", "ocr_json_key"],
+        "properties": {
+          "document_id": { "type": "string", "minLength": 1 },
+          "doc_seq": { "type": "string", "minLength": 1 },
+          "page_start": { "type": "integer", "minimum": 1 },
+          "page_end": { "type": "integer", "minimum": 1 },
+          "pdfa_object_key": { "type": "string", "minLength": 1 },
+          "ocr_json_key": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "append_pages": {
+      "type": "array",
+      "default": [],
+      "items": { "type": "integer", "minimum": 1 }
+    }
   },
   "additionalProperties": false
 }

@@ -29,7 +29,7 @@ public sealed class OrchestratorOptions
     public int RedisDb { get; set; } = 0;
 
     public int TelemetryIntervalSeconds { get; set; } = 5;
-    public double EstimatedRamPerProcessGb { get; set; } = 4.0;
+    public double EstimatedRamPerProcessGb { get; set; } = 3.0;
     public int CancelFlagTtlSeconds { get; set; } = 86_400;
 
     public string BuildRedisConnectionString()

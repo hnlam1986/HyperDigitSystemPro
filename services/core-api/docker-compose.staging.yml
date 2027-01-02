@@ -1,0 +1,24 @@
+# Staging Deployment for HyperDigit Core API (MOD-04/05/06/07) on ubuntusrv (10.10.10.7:5040)
+# Directory on server: /opt/docker/core-api/
+# Credentials file:    /opt/docker/core-api/.env (chmod 600)
+
+services:
+  core-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hyperbpo/hyperdigit-core-api:${IMAGE_TAG:-1.0.0}
+    container_name: hyperdigit-core-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "5040:5040"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - core_api_net
+
+networks:
+  core_api_net:
+    driver: bridge

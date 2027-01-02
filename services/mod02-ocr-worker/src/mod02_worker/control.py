@@ -15,6 +15,8 @@ from .capabilities import (
     apply_cpu_affinity,
     detect_capabilities,
     is_within_schedule_window,
+    probe_cpu_temp_c,
+    probe_gpu_telemetry,
     self_clamp_config,
 )
 from .config import WorkerSettings
@@ -27,6 +29,7 @@ from .models import (
     WorkerStatus,
     utc_now_iso,
 )
+from .pipeline.ocr_engine import apply_runtime_tuning
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +81,13 @@ class ControlPlane:
         )
         self._active_config, reasons = self_clamp_config(initial, self._capabilities)
         apply_cpu_affinity(self._active_config.cpu_cores_affinity)
+        apply_runtime_tuning(
+            gpu_max_concurrent=self._active_config.gpu_max_concurrent,
+            hybrid_cpu_slots=self._active_config.hybrid_cpu_slots,
+            gpu_max_temp_c=self._active_config.gpu_max_temp_c,
+            cpu_ocr_max_percent=self._active_config.cpu_ocr_max_percent,
+            rec_batch_size=self._active_config.rec_batch_size,
+        )
         if reasons:
             self._emit_clamp_warning(reasons, self._active_config)
 
@@ -170,6 +180,13 @@ class ControlPlane:
             self._capabilities = detect_capabilities(self.settings.nvme_tmp_dir)
             clamped, clamp_reasons = self_clamp_config(incoming, self._capabilities)
             apply_cpu_affinity(clamped.cpu_cores_affinity)
+            apply_runtime_tuning(
+                gpu_max_concurrent=clamped.gpu_max_concurrent,
+                hybrid_cpu_slots=clamped.hybrid_cpu_slots,
+                gpu_max_temp_c=clamped.gpu_max_temp_c,
+                cpu_ocr_max_percent=clamped.cpu_ocr_max_percent,
+                rec_batch_size=clamped.rec_batch_size,
+            )
             self._active_config = clamped
 
         self._persist_active_config()
@@ -241,11 +258,16 @@ class ControlPlane:
             ppm = self._recent_ppm
 
         vm = psutil.virtual_memory()
+        gpu_tel = probe_gpu_telemetry()
         metrics = WorkerRuntimeMetrics(
             active_jobs=active_jobs,
             pages_per_min=ppm,
             cpu_percent=round(psutil.cpu_percent(interval=None), 2),
             ram_used_gb=round(vm.used / (1024**3), 2),
+            cpu_temp_c=probe_cpu_temp_c(),
+            gpu_temp_c=gpu_tel["gpu_temp_c"],  # type: ignore[arg-type]
+            gpu_util_percent=gpu_tel["gpu_util_percent"],  # type: ignore[arg-type]
+            gpu_vram_used_mb=gpu_tel["gpu_vram_used_mb"],  # type: ignore[arg-type]
             verapdf_available=self.verapdf_available,
             onnx_models_loaded=list(self.onnx_models_loaded),
         )

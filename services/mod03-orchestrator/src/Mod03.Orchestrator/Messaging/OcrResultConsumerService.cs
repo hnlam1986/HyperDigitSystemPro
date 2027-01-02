@@ -46,6 +46,15 @@ public sealed class OcrResultConsumerService(
                             return;
                         }
 
+                        if (string.Equals(evt.Status, "PROCESSING", StringComparison.OrdinalIgnoreCase))
+                        {
+                            repository.UpdateJobProgressAsync(evt).GetAwaiter().GetResult();
+                            hubContext.Clients.All.SendAsync("JobProgressUpdated", evt, stoppingToken)
+                                .GetAwaiter().GetResult();
+                            channel.BasicAck(ea.DeliveryTag, multiple: false);
+                            return;
+                        }
+
                         repository.ApplyJobResultAsync(evt).GetAwaiter().GetResult();
                         hubContext.Clients.All.SendAsync("JobResultUpdated", evt, stoppingToken)
                             .GetAwaiter().GetResult();

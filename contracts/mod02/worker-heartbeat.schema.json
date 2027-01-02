@@ -27,7 +27,11 @@
         "ram_safe_limit_gb": { "type": "number", "minimum": 0 },
         "nvme_free_gb": { "type": "number", "minimum": 0 },
         "recommended_max_processes": { "type": "integer", "minimum": 1 },
-        "cgroup_v2_detected": { "type": "boolean" }
+        "cgroup_v2_detected": { "type": "boolean" },
+        "gpu_available": { "type": "boolean" },
+        "gpu_name": { "type": ["string", "null"] },
+        "gpu_vram_total_mb": { "type": "integer", "minimum": 0 },
+        "gpu_recommended_max_concurrent": { "type": "integer", "minimum": 0 }
       }
     },
     "active_config": {
@@ -41,6 +45,10 @@
         "pages_per_min": { "type": "number", "minimum": 0 },
         "cpu_percent": { "type": "number", "minimum": 0 },
         "ram_used_gb": { "type": "number", "minimum": 0 },
+        "cpu_temp_c": { "type": ["number", "null"] },
+        "gpu_temp_c": { "type": ["integer", "null"] },
+        "gpu_util_percent": { "type": ["integer", "null"] },
+        "gpu_vram_used_mb": { "type": ["integer", "null"] },
         "verapdf_available": { "type": "boolean" },
         "onnx_models_loaded": { "type": "array", "items": { "type": "string" } }
       }

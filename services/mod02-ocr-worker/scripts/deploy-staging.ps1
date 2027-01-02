@@ -124,13 +124,14 @@ sudo chmod -R a+rX /opt/mod02/models
 
 if [ ! -f "$REMOTE_DIR/.env" ]; then
     sudo tee "$REMOTE_DIR/.env" > /dev/null <<'ENVEOF'
+CONTAINER_NAME=hyperdigit-mod02-ocr-worker
 NODE_ID=ocr-node-staging-01
 TZ=Asia/Ho_Chi_Minh
 NVME_TMP_DIR=/var/tmp/ocr-nvme
 MODELS_DIR=/opt/mod02/models
 OCR_PROCESSES=4
-CPU_CORES_AFFINITY=0-7
-MEM_LIMIT=24g
+CPU_CORES_AFFINITY=0-15
+MEM_LIMIT=48g
 QUEUE_PREFETCH=8
 SCHEDULE_WINDOW=00:00-23:59
 ACCEPT_NEW_JOBS=true

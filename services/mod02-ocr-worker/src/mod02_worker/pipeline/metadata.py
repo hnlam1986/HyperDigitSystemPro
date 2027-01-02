@@ -8,8 +8,13 @@ import unicodedata
 from ..models import FieldBox, OcrLine, OcrPageDetail, SuggestedFields
 
 _SO_KY_HIEU_PATTERNS = [
-    re.compile(r"(?:Số|So)\s*[:.]?\s*([0-9]{1,5}\s*/\s*[A-Za-zÀ-ỹ0-9Đđ\-]+)", re.IGNORECASE),
-    re.compile(r"\b([0-9]{1,5}/[A-ZĐ]{2,10}-[A-Z0-9Đ]{2,12})\b"),
+    re.compile(
+        r"(?:Số|So)\s*[:.]?\s*([0-9]{1,5}(?:\s*/\s*[A-Za-zÀ-ỹ0-9Đđ.\-]+)+)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b([0-9]{1,5}/[A-Z0-9Đ]{2,10}(?:/[A-Z0-9Đ\-]{2,15}|-[A-Z0-9Đ]{2,12}))\b"
+    ),
 ]
 
 _DATE_VI_RE = re.compile(
@@ -39,6 +44,36 @@ _DOC_TYPES = [
 
 _QUOC_HIEU_KEYWORDS = ("cong hoa xa hoi", "doc lap", "tu do", "hanh phuc")
 _TRICH_YEU_PREFIX_RE = re.compile(r"^(?:V/v|Về\s+việc)\s*[:.]?\s*(.+)$", re.IGNORECASE)
+
+_SIGNER_TITLE_KEYWORDS = (
+    "TONG GIAM DOC",
+    "PHO TONG GIAM DOC",
+    "GIAM DOC",
+    "PHO GIAM DOC",
+    "CHU TICH",
+    "PHO CHU TICH",
+    "TRUONG PHONG",
+    "PHO TRUONG PHONG",
+    "BO TRUONG",
+    "THU TRUONG",
+    "CUC TRUONG",
+    "CHI CUC TRUONG",
+    "CHANH VAN PHONG",
+    "PHO CHANH VAN PHONG",
+    "HIEU TRUONG",
+    "PHO HIEU TRUONG",
+    "THU TRUONG",
+    "TRUONG BAN",
+    "CHU TICH HDQT",
+    "KT.",
+    "TM.",
+    "TL.",
+    "TUQ.",
+)
+_SIGNER_INSTRUCTION_RE = re.compile(
+    r"(?:ky\s*,?\s*ghi\s*ro|dong\s*dau|ho\s*ten|noi\s*nhan|luu\s*:)",
+    re.IGNORECASE,
+)
 
 
 def _strip_accents(text: str) -> str:
@@ -138,12 +173,39 @@ class MetadataExtractor:
                 )
             )
 
+        # Extract Signer Name & Title from bottom-right signature block of the LAST page
+        last_page = pages[-1]
+        chuc_vu, chuc_vu_lines, nguoi_ky, nguoi_ky_line = self._extract_signer_and_title(last_page.lines)
+        if chuc_vu and chuc_vu_lines:
+            avg_conf = sum(ln.confidence for ln in chuc_vu_lines) / len(chuc_vu_lines)
+            field_boxes.append(
+                FieldBox(
+                    field_key="chuc_vu_nguoi_ky",
+                    page=last_page.doc_page_index,
+                    bbox_norm=_merge_bboxes([ln.bbox_norm for ln in chuc_vu_lines]),
+                    text=chuc_vu,
+                    confidence=round(avg_conf, 4),
+                )
+            )
+        if nguoi_ky and nguoi_ky_line:
+            field_boxes.append(
+                FieldBox(
+                    field_key="nguoi_ky",
+                    page=last_page.doc_page_index,
+                    bbox_norm=nguoi_ky_line.bbox_norm,
+                    text=nguoi_ky,
+                    confidence=nguoi_ky_line.confidence,
+                )
+            )
+
         suggested = SuggestedFields(
             so_ky_hieu=so_ky_hieu,
             co_quan_ban_hanh=co_quan,
             ngay_ban_hanh=ngay_ban_hanh,
             trich_yeu=trich_yeu,
             loai_van_ban=loai_van_ban,
+            nguoi_ky=nguoi_ky,
+            chuc_vu_nguoi_ky=chuc_vu,
         )
         return suggested, field_boxes
 
@@ -178,27 +240,45 @@ class MetadataExtractor:
 
     @staticmethod
     def _extract_co_quan_ban_hanh(lines: list[OcrLine]) -> tuple[str | None, list[OcrLine]]:
-        # Administrative issuing agency sits in top-left quadrant (x1 < 0.48, y1 < 0.22)
+        # Administrative issuing agency sits in top-left quadrant (x1 < 0.48, y1 < 0.26)
         doc_type_norms = {_strip_accents(dt).lower() for dt in _DOC_TYPES}
+        top_left = sorted(
+            (ln for ln in lines if ln.bbox_norm[1] <= 0.26 and ln.bbox_norm[0] <= 0.48),
+            key=lambda ln: (ln.bbox_norm[1], ln.bbox_norm[0]),
+        )
         candidates: list[OcrLine] = []
-        for ln in lines:
-            if ln.bbox_norm[1] > 0.22 or ln.bbox_norm[0] > 0.48:
-                continue
+        for ln in top_left:
             norm = _strip_accents(ln.text).lower().strip()
             if any(kw in norm for kw in _QUOC_HIEU_KEYWORDS):
                 continue
-            # Skip "Số: 123/..." without falsely skipping "Sở Nội vụ" / "Sở Tài chính"
+            # Stop at "Số: 123/..." without falsely skipping "Sở Nội vụ" / "Sở Tài chính"
             if re.match(r"^so\s*(?:[:.]|\d)", norm):
+                if candidates:
+                    break
+                continue
+            if _DATE_VI_RE.search(ln.text) or _DATE_NUMERIC_RE.search(ln.text):
+                if candidates:
+                    break
                 continue
             if any(norm == dt or norm.startswith(dt + " ") for dt in doc_type_norms):
+                if candidates:
+                    break
                 continue
-            if len(ln.text.strip()) >= 3:
+            if candidates and (ln.bbox_norm[1] - candidates[-1].bbox_norm[3]) > 0.045:
+                break
+            if len(ln.text.strip()) >= 2:
                 candidates.append(ln)
-            if len(candidates) >= 2:
+            if len(candidates) >= 4:
                 break
         if not candidates:
             return None, []
-        return " - ".join(c.text.strip() for c in candidates), candidates
+        if len(candidates) == 1:
+            return candidates[0].text.strip(), candidates
+        if len(candidates) == 2:
+            return f"{candidates[0].text.strip()} - {candidates[1].text.strip()}", candidates
+        # 3+ lines: line 1 is governing agency, remaining lines form the wrapped issuing unit name
+        sub_unit = " ".join(c.text.strip() for c in candidates[1:])
+        return f"{candidates[0].text.strip()} - {sub_unit}", candidates
 
     @staticmethod
     def _extract_loai_van_ban(lines: list[OcrLine]) -> tuple[str | None, OcrLine | None, int | None]:
@@ -223,32 +303,103 @@ class MetadataExtractor:
         lines: list[OcrLine],
         type_idx: int | None,
     ) -> tuple[str | None, list[OcrLine]]:
-        # Check explicit "V/v:" or "Về việc:" first
+        stop_prefixes = ("Kính gửi", "Căn cứ", "Điều 1", "Hôm nay", "BÊN A", "Bên A")
+
+        # Check explicit "V/v:" or "Về việc:" first — preserve FULL text (do NOT strip "Về việc")
         for idx, ln in enumerate(lines):
             if ln.bbox_norm[1] > 0.55:
                 continue
-            m = _TRICH_YEU_PREFIX_RE.match(ln.text.strip())
-            if m:
+            if _TRICH_YEU_PREFIX_RE.match(ln.text.strip()):
                 collected = [ln]
-                text_parts = [m.group(1).strip()]
-                if idx + 1 < len(lines):
-                    nxt = lines[idx + 1]
-                    if nxt.bbox_norm[1] - ln.bbox_norm[3] <= 0.04 and not nxt.text.strip().startswith("Kính gửi"):
-                        collected.append(nxt)
-                        text_parts.append(nxt.text.strip())
+                text_parts = [ln.text.strip()]
+                for nxt in lines[idx + 1 : idx + 4]:
+                    txt = nxt.text.strip()
+                    if not txt or nxt.bbox_norm[1] > 0.62:
+                        break
+                    if (nxt.bbox_norm[1] - collected[-1].bbox_norm[3]) > 0.04:
+                        break
+                    if any(txt.startswith(p) for p in stop_prefixes):
+                        break
+                    collected.append(nxt)
+                    text_parts.append(txt)
                 return " ".join(text_parts).strip(), collected
 
-        # Otherwise take 1-2 lines right below loai_van_ban heading
+        # Otherwise take up to 3 lines right below loai_van_ban heading
         if type_idx is not None and type_idx + 1 < len(lines):
             collected = []
-            for ln in lines[type_idx + 1 : type_idx + 3]:
-                if ln.bbox_norm[1] > 0.60:
+            for ln in lines[type_idx + 1 : type_idx + 4]:
+                if ln.bbox_norm[1] > 0.62:
                     break
                 txt = ln.text.strip()
-                if not txt or txt.startswith("Căn cứ") or txt.startswith("Kính gửi"):
+                if not txt or any(txt.startswith(p) for p in stop_prefixes):
+                    break
+                if collected and (ln.bbox_norm[1] - collected[-1].bbox_norm[3]) > 0.04:
                     break
                 collected.append(ln)
             if collected:
                 return " ".join(c.text.strip() for c in collected), collected
 
         return None, []
+
+    @staticmethod
+    def _extract_signer_and_title(
+        lines: list[OcrLine],
+    ) -> tuple[str | None, list[OcrLine], str | None, OcrLine | None]:
+        """Extract chuc_vu_nguoi_ky and nguoi_ky from bottom-right signature block of the last page."""
+        # Signature block sits on the right half (x1 >= 0.36) and lower 60% (y1 >= 0.40)
+        sig_lines = [
+            ln for ln in lines if ln.bbox_norm[0] >= 0.36 and ln.bbox_norm[1] >= 0.40 and ln.text.strip()
+        ]
+        sig_lines.sort(key=lambda ln: (ln.bbox_norm[1], ln.bbox_norm[0]))
+        if not sig_lines:
+            return None, [], None, None
+
+        title_lines: list[OcrLine] = []
+        title_idx: int | None = None
+        for idx, ln in enumerate(sig_lines):
+            norm_upper = _strip_accents(ln.text.strip()).upper()
+            if _SIGNER_INSTRUCTION_RE.search(norm_upper):
+                continue
+            if any(kw in norm_upper for kw in _SIGNER_TITLE_KEYWORDS):
+                title_lines.append(ln)
+                title_idx = idx
+                # Handle 2-line delegated title (e.g. "KT. GIÁM ĐỐC" followed by "PHÓ GIÁM ĐỐC")
+                if idx + 1 < len(sig_lines):
+                    nxt = sig_lines[idx + 1]
+                    nxt_norm = _strip_accents(nxt.text.strip()).upper()
+                    if (
+                        nxt.bbox_norm[1] - ln.bbox_norm[3] <= 0.04
+                        and not _SIGNER_INSTRUCTION_RE.search(nxt_norm)
+                        and any(kw in nxt_norm for kw in _SIGNER_TITLE_KEYWORDS)
+                    ):
+                        title_lines.append(nxt)
+                        title_idx = idx + 1
+                break
+
+        chuc_vu = " ".join(ln.text.strip() for ln in title_lines) if title_lines else None
+
+        # Search below the title (or in bottom-right region) for a proper Vietnamese full name (2-5 words, title-cased)
+        search_pool = sig_lines[title_idx + 1 :] if title_idx is not None else sig_lines
+        signer_line: OcrLine | None = None
+        for ln in reversed(search_pool):
+            raw = ln.text.strip()
+            norm = _strip_accents(raw)
+            if _SIGNER_INSTRUCTION_RE.search(norm):
+                continue
+            if any(ch.isdigit() for ch in raw):
+                continue
+            if raw.startswith("(") or raw.startswith("-") or "*" in raw:
+                continue
+            # Filter out circular red-stamp text (usually ALL CAPS fragments)
+            words = [w for w in re.split(r"\s+", raw) if w]
+            if not (2 <= len(words) <= 5):
+                continue
+            if raw == raw.upper():
+                continue
+            # Proper Vietnamese name: each word starts with an uppercase letter and contains letters
+            if all(w[0].isupper() and any(c.isalpha() for c in w) for w in words):
+                signer_line = ln
+                break
+
+        nguoi_ky = signer_line.text.strip() if signer_line else None
+        return chuc_vu, title_lines, nguoi_ky, signer_line

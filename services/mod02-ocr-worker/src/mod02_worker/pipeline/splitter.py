@@ -146,11 +146,15 @@ class ThreeTierDocumentSplitter:
         manifest_pages: list[ManifestPage],
         ocr_pages: list[OcrPageDetail],
         image_paths: list[Path] | None = None,
+        respect_mod01_boundaries: bool = False,
     ) -> list[DocumentSegment]:
         if not manifest_pages:
             return []
         if len(manifest_pages) != len(ocr_pages):
             raise ValueError("manifest_pages and ocr_pages must have equal length")
+
+        if respect_mod01_boundaries:
+            return self._split_strict_mod01_boundaries(manifest_pages)
 
         boundaries: list[tuple[int, float, list[str]]] = [(0, 0.99, ["batch_first_page"])]
 
@@ -180,6 +184,40 @@ class ThreeTierDocumentSplitter:
                     split_confidence=round(conf, 4),
                     low_confidence_flag=conf < self.low_confidence_threshold,
                     signals=signals,
+                )
+            )
+        return segments
+
+    @staticmethod
+    def _split_strict_mod01_boundaries(manifest_pages: list[ManifestPage]) -> list[DocumentSegment]:
+        """Honor 100% of MOD-01 pre-separated document boundaries and bypass Tier-2/Tier-3 splitting."""
+        has_doc_seq = any(mp.mod01_doc_seq is not None for mp in manifest_pages)
+        boundaries: list[int] = [0]
+        for idx in range(1, len(manifest_pages)):
+            mp = manifest_pages[idx]
+            prev_mp = manifest_pages[idx - 1]
+            if has_doc_seq and mp.mod01_doc_seq is not None and prev_mp.mod01_doc_seq is not None:
+                if mp.mod01_doc_seq != prev_mp.mod01_doc_seq:
+                    boundaries.append(idx)
+            elif mp.manual_doc_start or mp.barcode_separator or mp.patch_code:
+                boundaries.append(idx)
+
+        segments: list[DocumentSegment] = []
+        for b_idx, start_idx in enumerate(boundaries):
+            end_idx = (
+                boundaries[b_idx + 1] - 1
+                if b_idx + 1 < len(boundaries)
+                else len(manifest_pages) - 1
+            )
+            page_nums = [manifest_pages[i].page_no for i in range(start_idx, end_idx + 1)]
+            segments.append(
+                DocumentSegment(
+                    start_index=start_idx,
+                    end_index=end_idx,
+                    page_numbers=page_nums,
+                    split_confidence=1.0,
+                    low_confidence_flag=False,
+                    signals=["mod01_preseparated"],
                 )
             )
         return segments

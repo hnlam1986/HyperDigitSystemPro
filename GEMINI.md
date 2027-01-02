@@ -16,3 +16,8 @@ Mọi thay đổi liên quan đến **kiến trúc kỹ thuật, hạ tầng má
 - **Bảo mật:** Tuyệt đối **không** ghi mật khẩu, access secret, API key dạng plaintext vào file `.docx`; chỉ tham chiếu đường dẫn file `.env` (quyền `600`) trên máy chủ.
 - **Cập nhật lịch sử/phiên bản:** Cập nhật ngày chỉnh sửa hoặc ghi chú Revision ở bảng thông tin đầu tài liệu (`T0`) để luôn theo dõi được thay đổi kiến trúc mới nhất.
 - **Môi trường hạ tầng Staging hiện hành:** Máy chủ `ubuntusrv` (`10.10.10.7`, SSH alias `ubuntu_srv_local`, Ubuntu 26.04.1 LTS, `/opt/docker/`: Portainer CE `9443`/`9000`, PostgreSQL 16 `5432`, RustFS v1.1.0 Apache 2.0 `9002:9000` & Console `9001/rustfs/console/`, RabbitMQ 4.4.2 `5672`/`15672`, Redis 7.4 `6379` + Redis Insight `5540`).
+
+## Quy tắc gợi ý lệnh Deploy Staging (`scripts/deploy-all-staging.ps1`)
+- **Chỉ gợi ý đúng các MOD có thay đổi:** Khi gợi ý lệnh triển khai lên Staging (`10.10.10.7`), nếu đợt thay đổi chỉ tác động một phần các service (`mod02`, `mod03`, `core-api`, `web-portal`), **BẮT BUỘC** chỉ định tham số `-Services <danh_sách_mod_thay_đổi>` (ví dụ: `-Services mod03`, `-Services mod02`, hoặc `-Services core-api,web-portal`).
+- **Chỉ gợi ý deploy toàn bộ** (bỏ `-Services`) khi cả 4 service đều có thay đổi thực tế.
+- Nếu chỉ sửa ứng dụng desktop `HyperScanningPro` (MOD-01) mà không sửa backend/portal trên Staging thì ghi rõ không cần chạy script deploy Staging, chỉ cần chạy bản build `HyperScanningPro.exe` mới.

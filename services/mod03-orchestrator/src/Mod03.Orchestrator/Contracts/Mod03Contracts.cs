@@ -48,6 +48,162 @@ public sealed class EnqueueJobRequest
 
     [JsonPropertyName("correlation_id")]
     public string? CorrelationId { get; init; }
+
+    /// <summary>NEW (default) | APPEND | REPLACE_DOC | REPLACE_BATCH | SMART_SYNC</summary>
+    [JsonPropertyName("sync_mode")]
+    public string? SyncMode { get; init; }
+
+    /// <summary>Target document IDs to re-OCR in-place when sync_mode == REPLACE_DOC.</summary>
+    [JsonPropertyName("replace_document_ids")]
+    public List<string>? ReplaceDocumentIds { get; init; }
+
+    /// <summary>Modified documents with their NEW page ranges (SMART_SYNC).</summary>
+    [JsonPropertyName("smart_replace_docs")]
+    public List<SmartDocPageRangeDto>? SmartReplaceDocs { get; init; }
+
+    /// <summary>Newly added page numbers in manifest to OCR &amp; 3-tier split (SMART_SYNC).</summary>
+    [JsonPropertyName("append_pages")]
+    public List<int>? AppendPages { get; init; }
+
+    /// <summary>Unchanged documents whose page_start..page_end shifted due to earlier inserts/deletes (SMART_SYNC).</summary>
+    [JsonPropertyName("shifted_docs")]
+    public List<SmartDocPageRangeDto>? ShiftedDocs { get; init; }
+
+    /// <summary>Document IDs whose entire pages were removed from the batch (SMART_SYNC).</summary>
+    [JsonPropertyName("deleted_document_ids")]
+    public List<string>? DeletedDocumentIds { get; init; }
+}
+
+public sealed class SmartDocPageRangeDto
+{
+    [JsonPropertyName("document_id")]
+    public required string DocumentId { get; init; }
+
+    [JsonPropertyName("page_start")]
+    public int PageStart { get; init; }
+
+    [JsonPropertyName("page_end")]
+    public int PageEnd { get; init; }
+
+    [JsonPropertyName("new_seq_no")]
+    public int? NewSeqNo { get; init; }
+}
+
+public sealed class ReplaceDocTargetDto
+{
+    [JsonPropertyName("document_id")]
+    public required string DocumentId { get; init; }
+
+    [JsonPropertyName("doc_seq")]
+    public required string DocSeq { get; init; }
+
+    [JsonPropertyName("page_start")]
+    public int PageStart { get; init; }
+
+    [JsonPropertyName("page_end")]
+    public int PageEnd { get; init; }
+
+    [JsonPropertyName("pdfa_object_key")]
+    public required string PdfaObjectKey { get; init; }
+
+    [JsonPropertyName("ocr_json_key")]
+    public required string OcrJsonKey { get; init; }
+}
+
+public sealed class BatchSyncDocInfo
+{
+    [JsonPropertyName("document_id")]
+    public string DocumentId { get; set; } = string.Empty;
+
+    [JsonPropertyName("doc_seq")]
+    public string DocSeq { get; set; } = string.Empty;
+
+    [JsonPropertyName("seq_no")]
+    public int SeqNo { get; set; }
+
+    [JsonPropertyName("page_start")]
+    public int PageStart { get; set; }
+
+    [JsonPropertyName("page_end")]
+    public int PageEnd { get; set; }
+
+    [JsonPropertyName("pdfa_object_key")]
+    public string PdfaObjectKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("ocr_json_key")]
+    public string OcrJsonKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("workflow_state")]
+    public string WorkflowState { get; set; } = "READY_FOR_INDEXING";
+}
+
+public sealed class BatchSyncCheckResponse
+{
+    [JsonPropertyName("exists_on_server")]
+    public bool ExistsOnServer { get; set; }
+
+    [JsonPropertyName("batch_id")]
+    public string? BatchId { get; set; }
+
+    [JsonPropertyName("hoso_code")]
+    public string? HosoCode { get; set; }
+
+    [JsonPropertyName("latest_job_id")]
+    public string? LatestJobId { get; set; }
+
+    [JsonPropertyName("latest_status")]
+    public string? LatestStatus { get; set; }
+
+    [JsonPropertyName("latest_manifest_key")]
+    public string? LatestManifestKey { get; set; }
+
+    [JsonPropertyName("latest_idempotency_key")]
+    public string? LatestIdempotencyKey { get; set; }
+
+    [JsonPropertyName("total_pages")]
+    public int TotalPages { get; set; }
+
+    [JsonPropertyName("max_page_no")]
+    public int MaxPageNo { get; set; }
+
+    [JsonPropertyName("max_seq_no")]
+    public int MaxSeqNo { get; set; }
+
+    [JsonPropertyName("total_docs")]
+    public int TotalDocs { get; set; }
+
+    [JsonPropertyName("indexed_docs")]
+    public int IndexedDocs { get; set; }
+
+    [JsonPropertyName("pending_qc_docs")]
+    public int PendingQcDocs { get; set; }
+
+    [JsonPropertyName("approved_qc_docs")]
+    public int ApprovedQcDocs { get; set; }
+
+    [JsonPropertyName("signed_docs")]
+    public int SignedDocs { get; set; }
+
+    [JsonPropertyName("packaged_docs")]
+    public int PackagedDocs { get; set; }
+
+    [JsonPropertyName("can_sync_new")]
+    public bool CanSyncNew { get; set; }
+
+    [JsonPropertyName("can_append")]
+    public bool CanAppend { get; set; }
+
+    [JsonPropertyName("can_replace_doc")]
+    public bool CanReplaceDoc { get; set; }
+
+    [JsonPropertyName("can_replace_batch")]
+    public bool CanReplaceBatch { get; set; }
+
+    [JsonPropertyName("blocked_reason")]
+    public string? BlockedReason { get; set; }
+
+    [JsonPropertyName("documents")]
+    public List<BatchSyncDocInfo> Documents { get; set; } = [];
 }
 
 /// <summary>
@@ -93,6 +249,18 @@ public sealed class OcrJobInboundMessage
 
     [JsonPropertyName("correlation_id")]
     public string? CorrelationId { get; init; }
+
+    [JsonPropertyName("sync_mode")]
+    public string SyncMode { get; init; } = "NEW";
+
+    [JsonPropertyName("doc_seq_offset")]
+    public int DocSeqOffset { get; init; }
+
+    [JsonPropertyName("replace_targets")]
+    public List<ReplaceDocTargetDto> ReplaceTargets { get; init; } = [];
+
+    [JsonPropertyName("append_pages")]
+    public List<int> AppendPages { get; init; } = [];
 }
 
 /// <summary>
@@ -117,6 +285,21 @@ public sealed class OcrJobResultEvent
 
     [JsonPropertyName("status")]
     public required string Status { get; init; }
+
+    [JsonPropertyName("sync_mode")]
+    public string? SyncMode { get; init; }
+
+    [JsonPropertyName("stage")]
+    public string? Stage { get; init; }
+
+    [JsonPropertyName("stage_done")]
+    public int? StageDone { get; init; }
+
+    [JsonPropertyName("stage_total")]
+    public int? StageTotal { get; init; }
+
+    [JsonPropertyName("stage_unit")]
+    public string? StageUnit { get; init; }
 
     [JsonPropertyName("error_code")]
     public string? ErrorCode { get; init; }
@@ -192,6 +375,12 @@ public sealed class SuggestedFieldsDto
 
     [JsonPropertyName("loai_van_ban")]
     public string? LoaiVanBan { get; init; }
+
+    [JsonPropertyName("nguoi_ky")]
+    public string? NguoiKy { get; init; }
+
+    [JsonPropertyName("chuc_vu_nguoi_ky")]
+    public string? ChucVuNguoiKy { get; init; }
 }
 
 public sealed class OcrJobMetrics
@@ -228,6 +417,21 @@ public sealed class WorkerConfigDto
 
     [JsonPropertyName("accept_new_jobs")]
     public bool AcceptNewJobs { get; init; } = true;
+
+    [JsonPropertyName("gpu_max_concurrent")]
+    public int GpuMaxConcurrent { get; init; } = 2;
+
+    [JsonPropertyName("hybrid_cpu_slots")]
+    public int HybridCpuSlots { get; init; } = 2;
+
+    [JsonPropertyName("gpu_max_temp_c")]
+    public int GpuMaxTempC { get; init; } = 78;
+
+    [JsonPropertyName("cpu_ocr_max_percent")]
+    public int CpuOcrMaxPercent { get; init; } = 80;
+
+    [JsonPropertyName("rec_batch_size")]
+    public int RecBatchSize { get; init; } = 16;
 
     [JsonPropertyName("config_version")]
     public int ConfigVersion { get; init; } = 1;
@@ -288,6 +492,18 @@ public sealed class WorkerCapabilitiesDto
 
     [JsonPropertyName("cgroup_v2_detected")]
     public bool CgroupV2Detected { get; init; }
+
+    [JsonPropertyName("gpu_available")]
+    public bool GpuAvailable { get; init; }
+
+    [JsonPropertyName("gpu_name")]
+    public string? GpuName { get; init; }
+
+    [JsonPropertyName("gpu_vram_total_mb")]
+    public int GpuVramTotalMb { get; init; }
+
+    [JsonPropertyName("gpu_recommended_max_concurrent")]
+    public int GpuRecommendedMaxConcurrent { get; init; }
 }
 
 public sealed class WorkerRuntimeMetricsDto
@@ -303,6 +519,18 @@ public sealed class WorkerRuntimeMetricsDto
 
     [JsonPropertyName("ram_used_gb")]
     public double RamUsedGb { get; init; }
+
+    [JsonPropertyName("cpu_temp_c")]
+    public double? CpuTempC { get; init; }
+
+    [JsonPropertyName("gpu_temp_c")]
+    public int? GpuTempC { get; init; }
+
+    [JsonPropertyName("gpu_util_percent")]
+    public int? GpuUtilPercent { get; init; }
+
+    [JsonPropertyName("gpu_vram_used_mb")]
+    public int? GpuVramUsedMb { get; init; }
 
     [JsonPropertyName("verapdf_available")]
     public bool VerapdfAvailable { get; init; }

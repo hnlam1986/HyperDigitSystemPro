@@ -69,6 +69,11 @@ public sealed class WorkersOpsController(
             QueuePrefetch = request.QueuePrefetch,
             ScheduleWindow = request.ScheduleWindow.Trim(),
             AcceptNewJobs = request.AcceptNewJobs,
+            GpuMaxConcurrent = request.GpuMaxConcurrent,
+            HybridCpuSlots = request.HybridCpuSlots,
+            GpuMaxTempC = request.GpuMaxTempC,
+            CpuOcrMaxPercent = request.CpuOcrMaxPercent,
+            RecBatchSize = request.RecBatchSize,
             ConfigVersion = nextVersion,
             UpdatedBy = actorId,
             UpdatedAt = DateTimeOffset.UtcNow

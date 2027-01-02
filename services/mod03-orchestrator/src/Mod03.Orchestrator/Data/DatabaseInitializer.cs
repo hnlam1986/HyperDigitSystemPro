@@ -23,6 +23,10 @@ public sealed class DatabaseInitializer(
             priority_tier       VARCHAR(16) NOT NULL DEFAULT 'normal',
             priority            INT NOT NULL DEFAULT 5,
             status              VARCHAR(32) NOT NULL DEFAULT 'QUEUED',
+            current_stage       VARCHAR(64),
+            stage_done          INT NOT NULL DEFAULT 0,
+            stage_total         INT NOT NULL DEFAULT 0,
+            stage_unit          VARCHAR(16),
             node_id             VARCHAR(128),
             error_code          VARCHAR(64),
             error_message       TEXT,
@@ -36,6 +40,12 @@ public sealed class DatabaseInitializer(
             updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             completed_at        TIMESTAMPTZ
         );
+
+        ALTER TABLE ocr_jobs ADD COLUMN IF NOT EXISTS current_stage VARCHAR(64);
+        ALTER TABLE ocr_jobs ADD COLUMN IF NOT EXISTS stage_done INT NOT NULL DEFAULT 0;
+        ALTER TABLE ocr_jobs ADD COLUMN IF NOT EXISTS stage_total INT NOT NULL DEFAULT 0;
+        ALTER TABLE ocr_jobs ADD COLUMN IF NOT EXISTS stage_unit VARCHAR(16);
+        ALTER TABLE ocr_jobs ADD COLUMN IF NOT EXISTS sync_mode VARCHAR(24) NOT NULL DEFAULT 'NEW';
 
         CREATE INDEX IF NOT EXISTS idx_ocr_jobs_status ON ocr_jobs(status);
         CREATE INDEX IF NOT EXISTS idx_ocr_jobs_batch_id ON ocr_jobs(batch_id);
@@ -102,11 +112,19 @@ public sealed class DatabaseInitializer(
             COUNT(*) FILTER (WHERE status = 'CANCEL_REQUESTED') AS cancel_requested_jobs,
             COUNT(*) FILTER (WHERE status = 'CANCELLED')        AS cancelled_jobs,
             COUNT(*) FILTER (WHERE status = 'FAILED')           AS failed_jobs,
-            COALESCE(SUM(total_pages), 0)                       AS total_pages,
-            COALESCE(SUM(processed_pages), 0)                   AS processed_pages,
+            COALESCE(SUM(total_pages) FILTER (WHERE status NOT IN ('SUPERSEDED', 'RESET') AND sync_mode NOT IN ('REPLACE_DOC', 'SMART_SYNC')), 0) AS total_pages,
+            COALESCE(SUM(processed_pages) FILTER (WHERE status NOT IN ('SUPERSEDED', 'RESET') AND sync_mode NOT IN ('REPLACE_DOC', 'SMART_SYNC')), 0) AS processed_pages,
             (SELECT COUNT(*) FROM ocr_documents)                AS total_documents,
             (SELECT COUNT(*) FROM ocr_documents WHERE low_confidence_flag = TRUE) AS low_confidence_documents
         FROM ocr_jobs;
+
+        DO $$
+        BEGIN
+            IF to_regclass('public.tt05_van_bans') IS NOT NULL THEN
+                ALTER TABLE tt05_van_bans ADD COLUMN IF NOT EXISTS rescan_review_required BOOLEAN NOT NULL DEFAULT FALSE;
+                ALTER TABLE tt05_van_bans ADD COLUMN IF NOT EXISTS rescan_review_note TEXT;
+            END IF;
+        END $$;
         """;
 
     public async Task InitializeAsync(CancellationToken ct = default)

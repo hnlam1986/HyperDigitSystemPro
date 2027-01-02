@@ -36,7 +36,9 @@
         "co_quan_ban_hanh": { "type": ["string", "null"] },
         "ngay_ban_hanh": { "type": ["string", "null"] },
         "trich_yeu": { "type": ["string", "null"] },
-        "loai_van_ban": { "type": ["string", "null"] }
+        "loai_van_ban": { "type": ["string", "null"] },
+        "nguoi_ky": { "type": ["string", "null"] },
+        "chuc_vu_nguoi_ky": { "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -48,7 +50,15 @@
         "properties": {
           "field_key": {
             "type": "string",
-            "enum": ["so_ky_hieu", "co_quan_ban_hanh", "ngay_ban_hanh", "trich_yeu", "loai_van_ban"]
+            "enum": [
+              "so_ky_hieu",
+              "co_quan_ban_hanh",
+              "ngay_ban_hanh",
+              "trich_yeu",
+              "loai_van_ban",
+              "nguoi_ky",
+              "chuc_vu_nguoi_ky"
+            ]
           },
           "page": { "type": "integer", "minimum": 1 },
           "bbox_norm": {

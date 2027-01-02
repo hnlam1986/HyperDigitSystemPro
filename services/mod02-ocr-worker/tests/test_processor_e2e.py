@@ -17,7 +17,7 @@ from mod02_worker.errors import (
     VeraPdfValidationError,
     WarningCodes,
 )
-from mod02_worker.models import LanguageCode, OcrJobInbound, OcrLine, OcrPageDetail
+from mod02_worker.models import LanguageCode, OcrJobInbound, OcrLine, OcrPageDetail, ReplaceDocTarget
 from mod02_worker.pipeline.metadata import MetadataExtractor
 from mod02_worker.pipeline.mrc_pdfa import AdaptiveMrcPdfaBuilder
 from mod02_worker.pipeline.splitter import ThreeTierDocumentSplitter
@@ -107,6 +107,7 @@ class FakeStorageClient:
 class FakeOcrPipeline:
     def __init__(self, page_lines_map: dict[int, list[OcrLine]]) -> None:
         self._map = page_lines_map
+        self.processed_page_nos: list[int] = []
 
     def process_page(
         self,
@@ -116,6 +117,7 @@ class FakeOcrPipeline:
         dpi: int,
         languages: list[LanguageCode],
     ) -> OcrPageDetail:
+        self.processed_page_nos.append(page_no)
         with Image.open(image_path) as im:
             w, h = im.size
         return OcrPageDetail(
@@ -414,4 +416,186 @@ def test_control_plane_hot_reload_self_clamps_and_emits_ack_and_warn(tmp_path: P
     assert "worker.ack.ocr-node-09" in routing_keys
     warn_payload = next(p for rk, p in alerts.messages if rk == "worker.alert.ocr-node-09")
     assert warn_payload["code"] == WarningCodes.CONFIG_CLAMPED_WARN
+
+
+def test_processor_append_mode_respects_doc_seq_offset(tmp_path: Path) -> None:
+    storage = FakeStorageClient()
+    fake_redis = FakeRedis()
+    settings = WorkerSettings(NODE_ID="ocr-node-test", NVME_TMP_DIR=tmp_path / "nvme")
+    control = ControlPlane(settings, redis_client=fake_redis, verapdf_available=True)
+    base_job, ocr_map = _seed_batch(tmp_path, storage)
+
+    append_job = base_job.model_copy(
+        update={
+            "job_id": "job-append-1",
+            "sync_mode": "APPEND",
+            "doc_seq_offset": 10,
+        }
+    )
+
+    processor = BatchJobProcessor(
+        settings=settings,
+        storage=storage,
+        control=control,
+        ocr_pipeline=FakeOcrPipeline(ocr_map),  # type: ignore[arg-type]
+        splitter=ThreeTierDocumentSplitter(low_confidence_threshold=0.95),
+        metadata_extractor=MetadataExtractor(),
+        pdfa_builder=AdaptiveMrcPdfaBuilder(),
+        pdfa_validator=SequenceValidator([True, True]),
+    )
+
+    result = processor.process_job(append_job)
+
+    assert result.status == "COMPLETED"
+    assert result.sync_mode == "APPEND"
+    assert len(result.documents) == 2
+    assert result.documents[0].doc_seq == "0000011"
+    assert result.documents[0].document_id == "HS100.0000011"
+    assert result.documents[0].pdfa_object_key == "P01/HS100/0000011.pdf"
+    assert result.documents[1].doc_seq == "0000012"
+    assert result.documents[1].document_id == "HS100.0000012"
+    assert ("pdfa-clean", "P01/HS100/0000011.pdf") in storage.objects
+    assert ("pdfa-clean", "P01/HS100/0000012.pdf") in storage.objects
+
+
+def test_processor_replace_doc_only_processes_target_pages_and_preserves_keys(tmp_path: Path) -> None:
+    storage = FakeStorageClient()
+    fake_redis = FakeRedis()
+    settings = WorkerSettings(NODE_ID="ocr-node-test", NVME_TMP_DIR=tmp_path / "nvme")
+    control = ControlPlane(settings, redis_client=fake_redis, verapdf_available=True)
+    base_job, ocr_map = _seed_batch(tmp_path, storage)
+
+    # Pre-seed an untouched document (#2) to ensure REPLACE_DOC never touches or deletes it
+    storage.put_raw("pdfa-clean", "P01/HS100/0000002.pdf", b"existing-doc-2")
+
+    replace_job = base_job.model_copy(
+        update={
+            "job_id": "job-replace-1",
+            "sync_mode": "REPLACE_DOC",
+            "replace_targets": [
+                ReplaceDocTarget(
+                    document_id="HS100.0000001",
+                    doc_seq="0000001",
+                    page_start=1,
+                    page_end=2,
+                    pdfa_object_key="P01/HS100/0000001.pdf",
+                    ocr_json_key="P01/HS100/0000001.ocr.json",
+                )
+            ],
+        }
+    )
+
+    fake_ocr = FakeOcrPipeline(ocr_map)
+    processor = BatchJobProcessor(
+        settings=settings,
+        storage=storage,
+        control=control,
+        ocr_pipeline=fake_ocr,  # type: ignore[arg-type]
+        splitter=ThreeTierDocumentSplitter(low_confidence_threshold=0.95),
+        metadata_extractor=MetadataExtractor(),
+        pdfa_builder=AdaptiveMrcPdfaBuilder(),
+        pdfa_validator=SequenceValidator([True]),
+    )
+
+    result = processor.process_job(replace_job)
+
+    assert result.status == "COMPLETED"
+    assert result.sync_mode == "REPLACE_DOC"
+    # Must ONLY OCR target pages 1 & 2, completely skipping page 3
+    assert sorted(fake_ocr.processed_page_nos) == [1, 2]
+    assert len(result.documents) == 1
+    doc = result.documents[0]
+    assert doc.document_id == "HS100.0000001"
+    assert doc.doc_seq == "0000001"
+    assert doc.page_range == [1, 2]
+    assert doc.pdfa_object_key == "P01/HS100/0000001.pdf"
+    assert doc.ocr_json_key == "P01/HS100/0000001.ocr.json"
+    assert doc.split_confidence == 1.0
+    assert doc.low_confidence_flag is False
+    assert ("pdfa-clean", "P01/HS100/0000001.pdf") in storage.objects
+    assert ("pdfa-clean", "P01/HS100/0000001.ocr.json") in storage.objects
+    assert storage.objects[("pdfa-clean", "P01/HS100/0000002.pdf")] == b"existing-doc-2"
+
+
+def test_processor_smart_sync_replaces_target_and_appends_new_pages_simultaneously(tmp_path: Path) -> None:
+    storage = FakeStorageClient()
+    fake_redis = FakeRedis()
+    settings = WorkerSettings(NODE_ID="ocr-node-test", NVME_TMP_DIR=tmp_path / "nvme")
+    control = ControlPlane(settings, redis_client=fake_redis, verapdf_available=True)
+    base_job, ocr_map = _seed_batch(tmp_path, storage)
+
+    # Add page 4 as a newly appended page in manifest alongside pages 1..3
+    p4_bytes = _make_tiff_bytes(tmp_path, "p4.tif")
+    s4 = storage.put_raw("raw-scan", "P01/B100/smart_p4.tif", p4_bytes)
+    manifest = storage.get_json("raw-scan", "P01/B100/manifest.json")
+    manifest["pages"].append(
+        {"page_no": 4, "object_key": "P01/B100/smart_p4.tif", "sha256": s4, "paper_size": "A4"}
+    )
+    storage.put_raw("raw-scan", "P01/B100/manifest_smart.json", json.dumps(manifest).encode("utf-8"))
+    ocr_map[4] = [
+        OcrLine(text="UBND QUẬN 1", bbox_norm=[0.06, 0.05, 0.35, 0.08], confidence=0.98),
+        OcrLine(text="Số: 77/CV-UBND", bbox_norm=[0.08, 0.14, 0.35, 0.17], confidence=0.97),
+        OcrLine(text="CÔNG VĂN", bbox_norm=[0.38, 0.24, 0.62, 0.27], confidence=0.98),
+        OcrLine(text="Về việc bổ sung trang mới", bbox_norm=[0.20, 0.29, 0.80, 0.32], confidence=0.96),
+    ]
+
+    # Pre-seed untouched Doc #2 (page 3) on pdfa-clean
+    storage.put_raw("pdfa-clean", "P01/HS100/0000002.pdf", b"untouched-doc-2")
+
+    smart_job = base_job.model_copy(
+        update={
+            "job_id": "job-smart-1",
+            "manifest_key": "P01/B100/manifest_smart.json",
+            "sync_mode": "SMART_SYNC",
+            "doc_seq_offset": 2,
+            "replace_targets": [
+                ReplaceDocTarget(
+                    document_id="HS100.0000001",
+                    doc_seq="0000001",
+                    page_start=1,
+                    page_end=2,
+                    pdfa_object_key="P01/HS100/0000001.pdf",
+                    ocr_json_key="P01/HS100/0000001.ocr.json",
+                )
+            ],
+            "append_pages": [4],
+        }
+    )
+
+    fake_ocr = FakeOcrPipeline(ocr_map)
+    processor = BatchJobProcessor(
+        settings=settings,
+        storage=storage,
+        control=control,
+        ocr_pipeline=fake_ocr,  # type: ignore[arg-type]
+        splitter=ThreeTierDocumentSplitter(low_confidence_threshold=0.95),
+        metadata_extractor=MetadataExtractor(),
+        pdfa_builder=AdaptiveMrcPdfaBuilder(),
+        pdfa_validator=SequenceValidator([True, True]),
+    )
+
+    result = processor.process_job(smart_job)
+
+    assert result.status == "COMPLETED"
+    assert result.sync_mode == "SMART_SYNC"
+    # Must ONLY OCR pages 1, 2 (target) and 4 (append) — completely skipping untouched page 3!
+    assert sorted(fake_ocr.processed_page_nos) == [1, 2, 4]
+    assert len(result.documents) == 2
+
+    replaced_doc = result.documents[0]
+    assert replaced_doc.document_id == "HS100.0000001"
+    assert replaced_doc.doc_seq == "0000001"
+    assert replaced_doc.page_range == [1, 2]
+
+    appended_doc = result.documents[1]
+    assert appended_doc.document_id == "HS100.0000003"
+    assert appended_doc.doc_seq == "0000003"
+    assert appended_doc.page_range == [4, 4]
+    assert appended_doc.suggested_fields.so_ky_hieu == "77/CV-UBND"
+
+    # Untouched Doc #2 stays 100% intact
+    assert storage.objects[("pdfa-clean", "P01/HS100/0000002.pdf")] == b"untouched-doc-2"
+    assert ("pdfa-clean", "P01/HS100/0000003.pdf") in storage.objects
+
+
 

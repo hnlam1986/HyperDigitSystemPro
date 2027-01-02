@@ -1,4 +1,4 @@
-# Staging Deployment for MOD-02 OCR Worker on ubuntusrv (10.10.10.7)
+# Staging Deployment for MOD-02 OCR Worker on ubuntusrv (10.10.10.7) with NVIDIA RTX 2060 GPU
 # Directory on server: /opt/docker/mod02-ocr-worker/
 # Credentials file:    /opt/docker/mod02-ocr-worker/.env (chmod 600)
 
@@ -6,16 +6,33 @@ services:
   mod02-ocr-worker:
     build:
       context: .
-      dockerfile: Dockerfile
-    image: hyperbpo/mod02-ocr-worker:${IMAGE_TAG:-1.0.0}
-    container_name: ${NODE_ID:-ocr-node-staging-01}
+      dockerfile: Dockerfile.gpu
+    image: hyperbpo/mod02-ocr-worker:${IMAGE_TAG:-1.0.0}-gpu
+    container_name: ${CONTAINER_NAME:-hyperdigit-mod02-ocr-worker}
     restart: unless-stopped
     env_file:
       - .env
-    cpuset: "${CPU_CORES_AFFINITY:-0-7}"
-    mem_limit: "${MEM_LIMIT:-24g}"
+    environment:
+      ORT_DEVICE: ${ORT_DEVICE:-auto}
+      ORT_GPU_FP16: ${ORT_GPU_FP16:-true}
+      ORT_GPU_MEM_LIMIT_MB: ${ORT_GPU_MEM_LIMIT_MB:-4608}
+      ORT_GPU_MAX_CONCURRENT: ${ORT_GPU_MAX_CONCURRENT:-2}
+      ORT_HYBRID_CPU_SLOTS: ${ORT_HYBRID_CPU_SLOTS:-2}
+      ORT_GPU_MAX_TEMP_C: ${ORT_GPU_MAX_TEMP_C:-78}
+      ORT_CPU_OCR_MAX_PERCENT: ${ORT_CPU_OCR_MAX_PERCENT:-80}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    cpuset: "${CPU_CORES_AFFINITY:-0-15}"
+    mem_limit: "${MEM_LIMIT:-48g}"
     security_opt:
       - no-new-privileges:true
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     volumes:
       - /var/tmp/ocr-nvme:/var/tmp/ocr-nvme
       - /opt/mod02/models:/opt/mod02/models:ro
@@ -25,4 +42,3 @@ services:
 networks:
   mod02_staging_net:
     driver: bridge
-

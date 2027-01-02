@@ -120,7 +120,7 @@ def test_metadata_extractor_returns_5_snake_case_fields_and_bboxes() -> None:
     assert suggested.co_quan_ban_hanh == "ỦY BAN NHÂN DÂN TP. HỒ CHÍ MINH - SỞ NỘI VỤ"
     assert suggested.ngay_ban_hanh == "30/12/2026"
     assert suggested.loai_van_ban == "QUYẾT ĐỊNH"
-    assert suggested.trich_yeu == "phê duyệt dự án số hóa tài liệu lưu trữ"
+    assert suggested.trich_yeu == "Về việc phê duyệt dự án số hóa tài liệu lưu trữ"
 
     keys = {b.field_key for b in boxes}
     assert keys == {"so_ky_hieu", "co_quan_ban_hanh", "ngay_ban_hanh", "trich_yeu", "loai_van_ban"}
@@ -129,4 +129,33 @@ def test_metadata_extractor_returns_5_snake_case_fields_and_bboxes() -> None:
         assert len(b.bbox_norm) == 4
         assert 0.0 <= b.bbox_norm[0] <= b.bbox_norm[2] <= 1.0
         assert 0.0 <= b.bbox_norm[1] <= b.bbox_norm[3] <= 1.0
+
+
+def test_respect_mod01_boundaries_skips_tier2_nd30_split_inside_doc() -> None:
+    manifest_pages = [
+        ManifestPage(page_no=1, object_key="P01/B1/0001.tif", sha256=DUMMY_SHA, mod01_doc_seq=1),
+        ManifestPage(page_no=2, object_key="P01/B1/0002.tif", sha256=DUMMY_SHA, mod01_doc_seq=1),
+        ManifestPage(page_no=3, object_key="P01/B1/0003.tif", sha256=DUMMY_SHA, mod01_doc_seq=2, manual_doc_start=True),
+    ]
+    # Page 2 has a full NĐ 30/2020 administrative header (e.g. attached appendix inside Doc 1)
+    ocr_pages = [
+        _make_admin_header_ocr(1, "101/HĐ-SNV", "HỢP ĐỒNG", "Về việc số hóa"),
+        _make_admin_header_ocr(2, "205/QĐ-SNV", "QUYẾT ĐỊNH", "Phụ lục đính kèm bên trong bộ 1"),
+        _make_admin_header_ocr(3, "309/TB-SNV", "THÔNG BÁO", "Văn bản thứ 2"),
+    ]
+
+    splitter = ThreeTierDocumentSplitter(low_confidence_threshold=0.95)
+    # With respect_mod01_boundaries=True -> must NOT split page 2 away from Doc 1!
+    segments = splitter.split_batch(manifest_pages, ocr_pages, respect_mod01_boundaries=True)
+    assert len(segments) == 2
+    assert segments[0].page_numbers == [1, 2]
+    assert segments[0].split_confidence == 1.0
+    assert segments[0].low_confidence_flag is False
+    assert segments[0].signals == ["mod01_preseparated"]
+    assert segments[1].page_numbers == [3]
+
+    # With respect_mod01_boundaries=False -> Tier-2 splits page 2 into its own doc (3 segments)
+    auto_segments = splitter.split_batch(manifest_pages, ocr_pages, respect_mod01_boundaries=False)
+    assert len(auto_segments) == 3
+
 

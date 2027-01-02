@@ -83,16 +83,18 @@ def test_rustfs_get_json_upload_bytes_and_delete_objects() -> None:
         storage.delete_objects("pdfa-clean", ["P01/HS01/0000001.ocr.json"])
 
 
-def test_rustfs_download_and_verify_detects_checksum_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rustfs_download_and_verify_detects_checksum_mismatch(tmp_path: Path) -> None:
     storage = _make_client()
     dest = tmp_path / "page1.tif"
+    corrupted = b"corrupted-image-bytes"
 
-    def fake_download(bucket: str, key: str, filename: str) -> None:
-        Path(filename).write_bytes(b"corrupted-image-bytes")
-
-    monkeypatch.setattr(storage._client, "download_file", fake_download)
-
-    with pytest.raises(ChecksumMismatchError):
-        storage.download_and_verify("raw-scan", "P01/B01/0001.tif", dest, "a" * 64, page_no=1)
+    with Stubber(storage._client) as stubber:
+        stubber.add_response(
+            "get_object",
+            {"Body": StreamingBody(io.BytesIO(corrupted), len(corrupted))},
+            expected_params={"Bucket": "raw-scan", "Key": "P01/B01/0001.tif"},
+        )
+        with pytest.raises(ChecksumMismatchError):
+            storage.download_and_verify("raw-scan", "P01/B01/0001.tif", dest, "a" * 64, page_no=1)
     assert not dest.exists()
 

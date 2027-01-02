@@ -91,7 +91,7 @@ public sealed class RabbitMqOrchestratorService : IDisposable
         }
 
         ch.QueueDeclare(_options.QueueResults, durable: true, exclusive: false, autoDelete: false);
-        foreach (var rk in new[] { "ocr.job.completed", "ocr.job.cancelled", "ocr.job.failed" })
+        foreach (var rk in new[] { "ocr.job.completed", "ocr.job.cancelled", "ocr.job.failed", "ocr.job.progress" })
         {
             ch.QueueBind(_options.QueueResults, _options.ExchangeEvents, rk);
         }
@@ -145,6 +145,31 @@ public sealed class RabbitMqOrchestratorService : IDisposable
             Dlq = ch.MessageCount(_options.QueueDlq),
             Results = ch.MessageCount(_options.QueueResults)
         };
+    }
+
+    public Dictionary<string, uint> PurgeAllQueues()
+    {
+        var result = new Dictionary<string, uint>();
+        using var ch = GetConnection().CreateModel();
+        foreach (var q in new[]
+                 {
+                     _options.QueueHigh,
+                     _options.QueueNormal,
+                     _options.QueueLow,
+                     _options.QueueDlq,
+                     _options.QueueResults
+                 })
+        {
+            try
+            {
+                result[q] = ch.QueuePurge(q);
+            }
+            catch
+            {
+                result[q] = 0;
+            }
+        }
+        return result;
     }
 
     /// <summary>

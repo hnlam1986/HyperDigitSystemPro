@@ -41,5 +41,16 @@ public sealed class DlqController(
         logger.LogInformation("Replayed {Count} DLQ messages to tier={Tier} by {Actor}", replayed, tier, actorId);
         return Ok(new { replayed, target_priority_tier = tier });
     }
+
+    /// <summary>
+    /// Purge all OCR queues (high/normal/low/dlq/results) during a full system Reset All.
+    /// </summary>
+    [HttpPost("purge-all")]
+    public IActionResult PurgeAllQueues()
+    {
+        var purged = rabbitMq.PurgeAllQueues();
+        logger.LogWarning("Purged all RabbitMQ OCR queues via ops/dlq/purge-all: {@Purged}", purged);
+        return Ok(new { purged });
+    }
 }
 

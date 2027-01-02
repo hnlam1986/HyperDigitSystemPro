@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import subprocess
 from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -90,7 +91,25 @@ def _read_cgroup_memory_limit_bytes(cgroup_root: Path) -> tuple[int | None, bool
         return None, False
 
 
-def _get_allowed_cpus() -> list[int]:
+def _read_cgroup_cpuset_allowed(cgroup_root: Path) -> list[int] | None:
+    """Read container-level allowed CPU cores from cgroup v2 cpuset (unaffected by sched_setaffinity)."""
+    for fname in ("cpuset.cpus.effective", "cpuset.cpus"):
+        p = cgroup_root / fname
+        if not p.exists():
+            continue
+        try:
+            raw = p.read_text(encoding="utf-8").strip()
+            if raw:
+                return parse_cpu_list(raw)
+        except Exception as exc:
+            logger.debug("Unable to read %s: %s", p, exc)
+    return None
+
+
+def _get_allowed_cpus(cgroup_root: Path = Path("/sys/fs/cgroup")) -> list[int]:
+    cg_cpus = _read_cgroup_cpuset_allowed(cgroup_root)
+    if cg_cpus:
+        return cg_cpus
     if hasattr(os, "sched_getaffinity"):
         try:
             return sorted(os.sched_getaffinity(0))
@@ -100,12 +119,114 @@ def _get_allowed_cpus() -> list[int]:
     return list(range(count))
 
 
+def probe_cpu_temp_c() -> float | None:
+    """Read Linux CPU package temperature (C) via psutil or /sys/class/hwmon & thermal_zone."""
+    if hasattr(psutil, "sensors_temperatures"):
+        try:
+            temps = psutil.sensors_temperatures() or {}
+            for key in ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz"):
+                entries = temps.get(key)
+                if not entries:
+                    continue
+                pkg = [e.current for e in entries if e.label and "package" in e.label.lower() and e.current > 0]
+                if pkg:
+                    return round(float(max(pkg)), 1)
+                vals = [e.current for e in entries if e.current and e.current > 0]
+                if vals:
+                    return round(float(max(vals)), 1)
+        except Exception:
+            pass
+
+    # Fallback: read Linux sysfs hwmon (coretemp / k10temp) or thermal_zone directly
+    try:
+        hwmon_root = Path("/sys/class/hwmon")
+        if hwmon_root.exists():
+            for hw in sorted(hwmon_root.glob("hwmon*")):
+                name_file = hw / "name"
+                if not name_file.exists():
+                    continue
+                sensor_name = name_file.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                if sensor_name not in ("coretemp", "k10temp", "zenpower", "x86_pkg_temp"):
+                    continue
+                vals: list[float] = []
+                for tf in sorted(hw.glob("temp*_input")):
+                    try:
+                        raw = int(tf.read_text(encoding="utf-8").strip())
+                        if 5000 <= raw <= 130000:
+                            vals.append(raw / 1000.0)
+                    except Exception:
+                        continue
+                if vals:
+                    return round(max(vals), 1)
+    except Exception:
+        pass
+
+    try:
+        tz_root = Path("/sys/class/thermal")
+        if tz_root.exists():
+            for tz in sorted(tz_root.glob("thermal_zone*")):
+                type_f = tz / "type"
+                temp_f = tz / "temp"
+                if not (type_f.exists() and temp_f.exists()):
+                    continue
+                tz_type = type_f.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                if "pkg" in tz_type or "cpu" in tz_type:
+                    raw = int(temp_f.read_text(encoding="utf-8").strip())
+                    if 5000 <= raw <= 130000:
+                        return round(raw / 1000.0, 1)
+    except Exception:
+        pass
+
+    return None
+
+
+def probe_gpu_telemetry() -> dict[str, int | str | bool | None]:
+    """Query NVIDIA GPU static & live telemetry via nvidia-smi (safe no-op if no GPU)."""
+    try:
+        proc = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,memory.total,memory.used,temperature.gpu,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            parts = [p.strip() for p in proc.stdout.strip().splitlines()[0].split(",")]
+            if len(parts) >= 5:
+                vram_total = int(float(parts[1]))
+                rec_conc = max(1, min(4, vram_total // 2200))
+                return {
+                    "gpu_available": True,
+                    "gpu_name": parts[0],
+                    "gpu_vram_total_mb": vram_total,
+                    "gpu_vram_used_mb": int(float(parts[2])),
+                    "gpu_temp_c": int(float(parts[3])),
+                    "gpu_util_percent": int(float(parts[4])),
+                    "gpu_recommended_max_concurrent": rec_conc,
+                }
+    except Exception:
+        pass
+    return {
+        "gpu_available": False,
+        "gpu_name": None,
+        "gpu_vram_total_mb": 0,
+        "gpu_vram_used_mb": None,
+        "gpu_temp_c": None,
+        "gpu_util_percent": None,
+        "gpu_recommended_max_concurrent": 0,
+    }
+
+
 def detect_capabilities(
     nvme_tmp_dir: Path,
     cgroup_root: Path = Path("/sys/fs/cgroup"),
 ) -> WorkerCapabilities:
     """Detect effective CPU, RAM and NVMe capabilities preferring cgroup v2 over host."""
-    cpu_allowed = _get_allowed_cpus()
+    cpu_allowed = _get_allowed_cpus(cgroup_root)
     cg_cpu_cores, cg_cpu_found = _read_cgroup_cpu_quota(cgroup_root)
     max_cpu_cores = min(len(cpu_allowed), cg_cpu_cores) if cg_cpu_cores is not None else len(cpu_allowed)
     max_cpu_cores = max(1, max_cpu_cores)
@@ -128,8 +249,9 @@ def detect_capabilities(
     except Exception:
         nvme_free_gb = 0.0
 
-    # SRS v3.3 Section 5.8.2: ~4 GB RAM per OCR+MRC process
-    recommended_max_processes = max(1, min(max_cpu_cores, int(ram_safe_limit_gb // 4)))
+    # ~3.0 GB RAM per OCR+MRC process (PP-OCRv6 Medium Det + VieSVTR v7 + veraPDF)
+    recommended_max_processes = max(1, min(max_cpu_cores, int(ram_safe_limit_gb // 3.0)))
+    gpu_info = probe_gpu_telemetry()
 
     return WorkerCapabilities(
         max_cpu_cores=max_cpu_cores,
@@ -139,6 +261,10 @@ def detect_capabilities(
         nvme_free_gb=nvme_free_gb,
         recommended_max_processes=recommended_max_processes,
         cgroup_v2_detected=bool(cg_cpu_found or cg_mem_found),
+        gpu_available=bool(gpu_info["gpu_available"]),
+        gpu_name=str(gpu_info["gpu_name"]) if gpu_info["gpu_name"] else None,
+        gpu_vram_total_mb=int(gpu_info["gpu_vram_total_mb"] or 0),
+        gpu_recommended_max_concurrent=int(gpu_info["gpu_recommended_max_concurrent"] or 0),
     )
 
 
@@ -188,21 +314,48 @@ def self_clamp_config(
         )
         clamped_prefetch = new_prefetch
 
-    # Warn if estimated RAM (4 GB/process) exceeds ram_safe_limit_gb
-    est_ram_gb = clamped_processes * 4.0
-    if caps.ram_safe_limit_gb >= 4.0 and est_ram_gb > caps.ram_safe_limit_gb:
-        ram_cap = max(1, int(caps.ram_safe_limit_gb // 4))
+    # Warn if estimated RAM (3.0 GB/process) exceeds ram_safe_limit_gb
+    est_ram_gb = clamped_processes * 3.0
+    if caps.ram_safe_limit_gb >= 3.0 and est_ram_gb > caps.ram_safe_limit_gb:
+        ram_cap = max(1, int(caps.ram_safe_limit_gb // 3.0))
         reasons.append(
             f"estimated RAM {est_ram_gb:.1f}GB exceeds ram_safe_limit_gb={caps.ram_safe_limit_gb:.2f}GB; "
             f"clamped max_processes to {ram_cap}"
         )
         clamped_processes = min(clamped_processes, ram_cap)
 
+    clamped_gpu_conc = max(0, min(4, config.gpu_max_concurrent))
+    if not caps.gpu_available:
+        clamped_gpu_conc = 0
+    else:
+        gpu_safe_max = max(1, caps.gpu_recommended_max_concurrent or 2)
+        if clamped_gpu_conc > gpu_safe_max:
+            reasons.append(
+                f"gpu_max_concurrent={clamped_gpu_conc} exceeds recommended safe bound ({gpu_safe_max} for {caps.gpu_vram_total_mb}MB); clamped to {gpu_safe_max}"
+            )
+            clamped_gpu_conc = gpu_safe_max
+
+    max_hybrid_cpu = min(2, caps.max_cpu_cores)
+    clamped_hybrid_cpu = max(0, min(max_hybrid_cpu, config.hybrid_cpu_slots))
+    if config.hybrid_cpu_slots > max_hybrid_cpu:
+        reasons.append(
+            f"hybrid_cpu_slots={config.hybrid_cpu_slots} exceeds safe limit {max_hybrid_cpu}; clamped to {max_hybrid_cpu}"
+        )
+
+    clamped_gpu_temp = max(60, min(78, config.gpu_max_temp_c))
+    clamped_cpu_pct = max(30, min(80, config.cpu_ocr_max_percent))
+    clamped_rec_batch = max(1, min(16, config.rec_batch_size))
+
     clamped = config.model_copy(
         update={
             "max_processes": clamped_processes,
             "cpu_cores_affinity": format_cpu_list(valid_cpus),
             "queue_prefetch": clamped_prefetch,
+            "gpu_max_concurrent": clamped_gpu_conc,
+            "hybrid_cpu_slots": clamped_hybrid_cpu,
+            "gpu_max_temp_c": clamped_gpu_temp,
+            "cpu_ocr_max_percent": clamped_cpu_pct,
+            "rec_batch_size": clamped_rec_batch,
         }
     )
     return clamped, reasons

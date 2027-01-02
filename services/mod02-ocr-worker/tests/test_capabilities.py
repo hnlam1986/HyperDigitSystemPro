@@ -44,9 +44,9 @@ def test_self_clamp_config_enforces_cpu_ram_and_allowed_cores() -> None:
         max_cpu_cores=16,
         cpu_allowed_list=list(range(16)),
         ram_total_gb=40.0,
-        ram_safe_limit_gb=34.0,  # 34 // 4 = 8 max safe processes
+        ram_safe_limit_gb=34.0,  # 34 // 3.0 = 11 max safe processes
         nvme_free_gb=200.0,
-        recommended_max_processes=8,
+        recommended_max_processes=11,
         cgroup_v2_detected=True,
     )
     oversized = WorkerConfig(
@@ -58,7 +58,7 @@ def test_self_clamp_config_enforces_cpu_ram_and_allowed_cores() -> None:
     )
 
     clamped, reasons = self_clamp_config(oversized, caps)
-    assert clamped.max_processes == 8
+    assert clamped.max_processes == 11
     assert clamped.cpu_cores_affinity == "0-15"
     assert clamped.queue_prefetch <= 16 * 8
     assert len(reasons) >= 3

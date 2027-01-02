@@ -77,6 +77,7 @@ class RustFsS3StorageClient:
             config=BotoConfig(
                 signature_version="s3v4",
                 s3={"addressing_style": "path"},
+                max_pool_connections=32,
                 retries={"max_attempts": 3, "mode": "standard"},
             ),
         )
@@ -120,12 +121,26 @@ class RustFsS3StorageClient:
         page_no: int,
     ) -> Path:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
+        h = hashlib.sha256()
+        body = None
         try:
-            self._client.download_file(bucket, object_key, str(dest_path))
+            response = self._client.get_object(Bucket=bucket, Key=object_key)
+            body = response["Body"]
+            with dest_path.open("wb") as f:
+                for chunk in iter(lambda: body.read(262144), b""):
+                    h.update(chunk)
+                    f.write(chunk)
         except (ClientError, BotoCoreError, OSError) as exc:
+            try:
+                dest_path.unlink(missing_ok=True)
+            except OSError:
+                pass
             raise StorageIOError(f"Failed downloading {bucket}/{object_key}: {exc}") from exc
+        finally:
+            if body is not None:
+                body.close()
 
-        actual = sha256_file(dest_path).lower()
+        actual = h.hexdigest().lower()
         expected = expected_sha256.lower()
         if actual != expected:
             try:
@@ -147,8 +162,22 @@ class RustFsS3StorageClient:
         local_path: Path,
         content_type: str = "application/octet-stream",
     ) -> str:
-        digest = sha256_file(local_path)
         try:
+            file_size = local_path.stat().st_size
+            if file_size <= 20 * 1024 * 1024:
+                # Single-pass read + SHA-256 + direct put_object (eliminates double disk read & s3transfer overhead)
+                data = local_path.read_bytes()
+                digest = sha256_bytes(data)
+                self._client.put_object(
+                    Bucket=bucket,
+                    Key=object_key,
+                    Body=data,
+                    ContentType=content_type,
+                    Metadata={"sha256": digest},
+                )
+                return digest
+
+            digest = sha256_file(local_path)
             self._client.upload_file(
                 str(local_path),
                 bucket,

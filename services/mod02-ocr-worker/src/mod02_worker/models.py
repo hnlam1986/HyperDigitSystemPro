@@ -15,6 +15,7 @@ PaperSize = Literal["A4", "A3", "A2", "A1", "A0", "CUSTOM"]
 LanguageCode = Literal["vi", "en", "fr", "ru"]
 DpiMode = Literal["ADMIN_200", "ADMIN_300", "MAP_300"]
 JobStatus = Literal["COMPLETED", "CANCELLED", "FAILED"]
+SyncMode = Literal["NEW", "APPEND", "REPLACE_DOC", "REPLACE_BATCH", "SMART_SYNC"]
 WorkerStatus = Literal["ONLINE", "DRAIN", "PAUSED_SCHEDULE", "OFFLINE"]
 FieldKey = Literal[
     "so_ky_hieu",
@@ -22,6 +23,8 @@ FieldKey = Literal[
     "ngay_ban_hanh",
     "trich_yeu",
     "loai_van_ban",
+    "nguoi_ky",
+    "chuc_vu_nguoi_ky",
 ]
 
 
@@ -35,6 +38,7 @@ class ManifestPage(BaseModel):
     barcode_value: str | None = None
     patch_code: str | None = None
     manual_doc_start: bool = False
+    mod01_doc_seq: int | None = Field(default=None, ge=1)
 
 
 class BatchManifest(BaseModel):
@@ -46,7 +50,17 @@ class BatchManifest(BaseModel):
     dpi: int = Field(default=300, ge=150)
     color_depth: int = Field(default=24, ge=8)
     created_at: str | None = None
+    respect_mod01_boundaries: bool = False
     pages: list[ManifestPage] = Field(min_length=1)
+
+
+class ReplaceDocTarget(BaseModel):
+    document_id: str = Field(min_length=1)
+    doc_seq: str = Field(min_length=1)
+    page_start: int = Field(ge=1)
+    page_end: int = Field(ge=1)
+    pdfa_object_key: str = Field(min_length=1)
+    ocr_json_key: str = Field(min_length=1)
 
 
 class OcrJobInbound(BaseModel):
@@ -63,6 +77,10 @@ class OcrJobInbound(BaseModel):
     priority: int = Field(default=5, ge=0, le=10)
     callback_url: str | None = None
     correlation_id: str | None = None
+    sync_mode: SyncMode = "NEW"
+    doc_seq_offset: int = Field(default=0, ge=0)
+    replace_targets: list[ReplaceDocTarget] = Field(default_factory=list)
+    append_pages: list[int] = Field(default_factory=list)
 
 
 class SuggestedFields(BaseModel):
@@ -71,6 +89,8 @@ class SuggestedFields(BaseModel):
     ngay_ban_hanh: str | None = None
     trich_yeu: str | None = None
     loai_van_ban: str | None = None
+    nguoi_ky: str | None = None
+    chuc_vu_nguoi_ky: str | None = None
 
 
 class FieldBox(BaseModel):
@@ -156,6 +176,7 @@ class OcrJobResult(BaseModel):
     hoso_code: str
     node_id: str
     status: JobStatus
+    sync_mode: SyncMode = "NEW"
     error_code: str | None = None
     error_message: str | None = None
     completed_at: str = Field(default_factory=utc_now_iso)
@@ -171,6 +192,11 @@ class WorkerConfig(BaseModel):
         pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$"
     )
     accept_new_jobs: bool = True
+    gpu_max_concurrent: int = Field(default=2, ge=0, le=4)
+    hybrid_cpu_slots: int = Field(default=2, ge=0, le=2)
+    gpu_max_temp_c: int = Field(default=78, ge=60, le=78)
+    cpu_ocr_max_percent: int = Field(default=80, ge=30, le=80)
+    rec_batch_size: int = Field(default=16, ge=1, le=16)
     config_version: int = Field(default=1, ge=1)
     updated_by: str | None = None
     updated_at: str | None = None
@@ -184,6 +210,10 @@ class WorkerCapabilities(BaseModel):
     nvme_free_gb: float = Field(ge=0.0)
     recommended_max_processes: int = Field(ge=1)
     cgroup_v2_detected: bool = False
+    gpu_available: bool = False
+    gpu_name: str | None = None
+    gpu_vram_total_mb: int = Field(default=0, ge=0)
+    gpu_recommended_max_concurrent: int = Field(default=0, ge=0)
 
 
 class WorkerRuntimeMetrics(BaseModel):
@@ -191,6 +221,10 @@ class WorkerRuntimeMetrics(BaseModel):
     pages_per_min: float = Field(default=0.0, ge=0.0)
     cpu_percent: float = Field(default=0.0, ge=0.0)
     ram_used_gb: float = Field(default=0.0, ge=0.0)
+    cpu_temp_c: float | None = None
+    gpu_temp_c: int | None = None
+    gpu_util_percent: int | None = None
+    gpu_vram_used_mb: int | None = None
     verapdf_available: bool = False
     onnx_models_loaded: list[str] = Field(default_factory=list)
 

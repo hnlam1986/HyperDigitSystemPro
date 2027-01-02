@@ -112,5 +112,20 @@ public sealed class RedisWorkerStateService(
             payload,
             TimeSpan.FromSeconds(_options.CancelFlagTtlSeconds));
     }
+
+    public async Task ClearHoSoLockAsync(string hosoCode)
+    {
+        if (string.IsNullOrWhiteSpace(hosoCode)) return;
+        try
+        {
+            var db = redis.GetDatabase(_options.RedisDb);
+            await db.KeyDeleteAsync($"mod04:hoso:lock:{hosoCode}");
+            await db.KeyDeleteAsync($"lock:hoso:{hosoCode}");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Non-fatal: failed clearing Redis lock for hoso {HosoCode}", hosoCode);
+        }
+    }
 }
 
